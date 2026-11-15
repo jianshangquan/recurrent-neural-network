@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="220" viewBox="0 0 980 220" font-family="Helvetica, Arial, sans-serif">
+  <rect width="980" height="220" fill="#fafafa"/>
+  <text x="490" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#0f2744">Simple RNN pipeline</text>
+  <rect x="20" y="60" width="140" height="90" rx="10" fill="#d9e8f5" stroke="#0f2744"/>
+  <text x="90" y="95" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">1. Data</text>
+  <text x="90" y="118" text-anchor="middle" font-size="11" fill="#345">sine CSV</text>
+  <path d="M160 105 H185" stroke="#0f2744" stroke-width="2"/>
+  <rect x="185" y="60" width="140" height="90" rx="10" fill="#dcefe4" stroke="#0f2744"/>
+  <text x="255" y="95" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">2. Windows</text>
+  <text x="255" y="118" text-anchor="middle" font-size="11" fill="#345">seq_len=20</text>
+  <path d="M325 105 H350" stroke="#0f2744" stroke-width="2"/>
+  <rect x="350" y="60" width="150" height="90" rx="10" fill="#ede4f5" stroke="#0f2744"/>
+  <text x="425" y="90" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">3. SimpleRNN</text>
+  <text x="425" y="112" text-anchor="middle" font-size="11" fill="#345">RNN ’ Linear</text>
+  <path d="M500 105 H525" stroke="#0f2744" stroke-width="2"/>
+  <rect x="525" y="60" width="150" height="90" rx="10" fill="#fde7c7" stroke="#0f2744"/>
+  <text x="600" y="90" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">4. Train</text>
+  <text x="600" y="112" text-anchor="middle" font-size="11" fill="#345">MSE ’ Adam</text>
+  <path d="M675 105 H700" stroke="#0f2744" stroke-width="2"/>
+  <rect x="700" y="60" width="120" height="90" rx="10" fill="#fce4ec" stroke="#0f2744"/>
+  <text x="760" y="95" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">5. Save</text>
+  <text x="760" y="118" text-anchor="middle" font-size="11" fill="#345">model.pt</text>
+  <path d="M820 105 H845" stroke="#0f2744" stroke-width="2"/>
+  <rect x="845" y="60" width="115" height="90" rx="10" fill="#d9e8f5" stroke="#0f2744"/>
+  <text x="902" y="95" text-anchor="middle" font-size="13" font-weight="700" fill="#0f2744">6. Forecast</text>
+  <text x="902" y="118" text-anchor="middle" font-size="11" fill="#345">roll out</text>
+  <text x="490" y="195" text-anchor="middle" font-size="13" fill="#345">CSV ’ windows ’ RNN ’ train ’ checkpoint ’ autoregressive forecast</text>
+</svg>

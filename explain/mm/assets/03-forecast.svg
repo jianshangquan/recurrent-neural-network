@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="240" viewBox="0 0 980 240" font-family="Helvetica, Arial, sans-serif">
+  <rect width="980" height="240" fill="#fafafa"/>
+  <text x="490" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#0f2744">Autoregressive forecast</text>
+  <rect x="40" y="70" width="280" height="90" rx="10" fill="#d9e8f5" stroke="#0f2744"/>
+  <text x="180" y="105" text-anchor="middle" font-size="14" font-weight="700" fill="#0f2744">Seed window</text>
+  <text x="180" y="130" text-anchor="middle" font-size="12" fill="#345">last 20 real values</text>
+  <path d="M320 115 H360" stroke="#0f2744" stroke-width="2"/>
+  <rect x="360" y="70" width="240" height="90" rx="10" fill="#ede4f5" stroke="#0f2744"/>
+  <text x="480" y="105" text-anchor="middle" font-size="14" font-weight="700" fill="#0f2744">SimpleRNN</text>
+  <text x="480" y="130" text-anchor="middle" font-size="12" fill="#345">predict next w</text>
+  <path d="M600 115 H640" stroke="#0f2744" stroke-width="2"/>
+  <rect x="640" y="70" width="280" height="90" rx="10" fill="#fde7c7" stroke="#0f2744"/>
+  <text x="780" y="105" text-anchor="middle" font-size="14" font-weight="700" fill="#0f2744">Slide window</text>
+  <text x="780" y="130" text-anchor="middle" font-size="12" fill="#345">drop oldest + append w</text>
+  <path d="M780 160 V185 H180 V160" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="490" y="215" text-anchor="middle" font-size="13" fill="#b45309">repeat STEPS times ’ forecast.png</text>
+</svg>
