@@ -8,13 +8,17 @@ SEED ?=
 
 data:
 	$(PYTHON) -c "import math, csv; from pathlib import Path; \
-p = Path('dataset/sine_wave.csv'); \
+p = Path('dataset/sine/sine_wave.csv'); p.parent.mkdir(parents=True, exist_ok=True); \
 rows = [(i, math.sin(i * 0.1)) for i in range(500)]; \
 f = p.open('w', newline=''); w = csv.writer(f); \
 w.writerow(['index', 'value']); w.writerows(rows); f.close(); \
 print(f'wrote {p} ({len(rows)} samples)')"
 
-train: data
+# Only regenerate sine CSV when training the sine task.
+train:
+ifeq ($(TASK),sine)
+	@$(MAKE) data
+endif
 	$(PYTHON) src/main.py train --task $(TASK)
 
 predict:

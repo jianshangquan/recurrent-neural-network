@@ -4,8 +4,8 @@ Vanilla recurrent network with **two tasks**:
 
 | Task | Data | Goal | Loss |
 |------|------|------|------|
-| `sine` | `dataset/sine_wave.csv` | next float value | MSE |
-| `text` | `dataset/sample.txt` | next character | CrossEntropy |
+| `sine` | `dataset/sine/sine_wave.csv` | next float value | MSE |
+| `text` | `dataset/text/sample.txt` | next character | CrossEntropy |
 
 ```text
 sine:  window of floats  →  nn.RNN  →  Linear(H→1)       →  next value
@@ -49,7 +49,7 @@ make predict TASK=text STEPS=200 SEED="To be or not to be"
 
 ## Custom text
 
-Replace or edit `dataset/sample.txt` (any UTF-8 plain text), then:
+Replace or edit `dataset/text/sample.txt` (any UTF-8 plain text), then:
 
 ```bash
 make clean
@@ -81,6 +81,6 @@ Removes `output/`. Does not touch `dataset/` or source.
 | `src/evaluate.py` | MSE (sine) / accuracy (text) |
 | `src/predict.py` | Forecast / generate |
 | `src/config.py` | Paths, sizes, `TASK` helpers |
-| `dataset/sine_wave.csv` | Numeric series |
-| `dataset/sample.txt` | Character corpus |
+| `dataset/sine/sine_wave.csv` | Numeric series |
+| `dataset/text/sample.txt` | Character corpus |
 | `output/` | Checkpoints, logs, plots |

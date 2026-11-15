@@ -8,8 +8,8 @@ from typing import Final, Literal
 import torch
 
 ROOT: Final[Path] = Path(__file__).resolve().parents[1]
-SINE_PATH: Final[Path] = ROOT / "dataset" / "sine_wave.csv"
-TEXT_PATH: Final[Path] = ROOT / "dataset" / "sample.txt"
+SINE_PATH: Final[Path] = ROOT / "dataset" / "sine" / "sine_wave.csv"
+TEXT_PATH: Final[Path] = ROOT / "dataset" / "text" / "sample.txt"
 OUTPUT_DIR: Final[Path] = ROOT / "output"
 
 # Default task. Override with CLI: ``train --task text``.

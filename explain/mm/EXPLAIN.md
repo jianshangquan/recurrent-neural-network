@@ -22,7 +22,7 @@ sine CSV → sliding window → vanilla `nn.RNN` → နောက်တန်ဖ
 | **Predict** | ခန့်မှန်းကို ပြန်ထည့် (autoregressive rollout) |
 
 ```text
-dataset/sine_wave.csv
+dataset/sine/sine_wave.csv
         │
         ▼  sliding windows  (src/dataset.py)
   x: [B, 20, 1]   y: [B, 1]
@@ -58,7 +58,7 @@ sine wave သည် **time series** ဖြစ်သည်။ နောက်တ�
 
 ## ၂။ ဒေတာ: sine CSV + sliding windows
 
-ဖိုင်: `dataset/sine_wave.csv` (`make data` / `make train` က ထုတ်သည်)။
+ဖိုင်: `dataset/sine/sine_wave.csv` (`make data` / `make train` က ထုတ်သည်)။
 
 ```text
 index,value
@@ -335,7 +335,7 @@ sine wave ကို **ဘယ်မှညာ** ဖတ်ပြီး sticky note 
 | `src/predict.py` | အဆင့်များစွာ ခန့်မှန်း |
 | `src/logger.py` | console + `train.log` |
 | `src/main.py` | `train` / `predict` CLI |
-| `dataset/sine_wave.csv` | synthetic series |
+| `dataset/sine/sine_wave.csv` | synthetic series |
 | `output/` | `model.pt`, logs, plots |
 
 ---

@@ -21,7 +21,7 @@
 | **预测** | 把预测再喂回去（自回归展开） |
 
 ```text
-dataset/sine_wave.csv
+dataset/sine/sine_wave.csv
         │
         ▼  滑动窗口  (src/dataset.py)
   x: [B, 20, 1]   y: [B, 1]
@@ -56,7 +56,7 @@ dataset/sine_wave.csv
 
 ## 2. 数据：正弦 CSV + 滑动窗口
 
-文件：`dataset/sine_wave.csv`（由 `make data` / `make train` 生成）。
+文件：`dataset/sine/sine_wave.csv`（由 `make data` / `make train` 生成）。
 
 ```text
 index,value
@@ -329,7 +329,7 @@ make predict STEPS=200
 | `src/predict.py` | 多步预报 |
 | `src/logger.py` | 控制台 + `train.log` |
 | `src/main.py` | `train` / `predict` CLI |
-| `dataset/sine_wave.csv` | 合成序列 |
+| `dataset/sine/sine_wave.csv` | 合成序列 |
 | `output/` | `model.pt`、日志、图 |
 
 ---

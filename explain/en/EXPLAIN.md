@@ -21,7 +21,7 @@ It is a **tiny sequence model**. It is **not** an LSTM, GRU, or Transformer.
 | **Predict** | Feed prediction back in (autoregressive rollout) |
 
 ```text
-dataset/sine_wave.csv
+dataset/sine/sine_wave.csv
         │
         ▼  sliding windows  (src/dataset.py)
   x: [B, 20, 1]   y: [B, 1]
@@ -56,7 +56,7 @@ We use a **vanilla RNN** on purpose: few parts, easy to read in `src/model.py`.
 
 ## 2. The data: sine CSV + sliding windows
 
-File: `dataset/sine_wave.csv` (built by `make data` / `make train`).
+File: `dataset/sine/sine_wave.csv` (built by `make data` / `make train`).
 
 ```text
 index,value
@@ -329,7 +329,7 @@ Training nudges the “how to rewrite the note” rules (weights) so the guess m
 | `src/predict.py` | multi-step forecast |
 | `src/logger.py` | console + `train.log` |
 | `src/main.py` | `train` / `predict` CLI |
-| `dataset/sine_wave.csv` | synthetic series |
+| `dataset/sine/sine_wave.csv` | synthetic series |
 | `output/` | `model.pt`, logs, plots |
 
 ---
