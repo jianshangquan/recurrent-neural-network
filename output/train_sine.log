@@ -1,0 +1,60 @@
+# simple-rnn training log
+# started: 2026-11-16 00:31:22
+
+
+Training setup (sine)
++---------------+------------------------------------------------------------------------------------------------------+----------------------------+
+| Setting       | Value                                                                                                | Notes                      |
++---------------+------------------------------------------------------------------------------------------------------+----------------------------+
+| OS            | Darwin 25.2.0                                                                                        | macOS-26.2-arm64-arm-64bit |
+| Device        | mps                                                                                                  | mps / cuda / cpu           |
+| Task          | sine                                                                                                 | next-value regression      |
+| Data          | /Users/jianshangquan/App-Developemnt/ML-AI/experiment/recurrent-neural-network/dataset/sine_wave.csv | sine wave time series      |
+| Series length | 500                                                                                                  | raw samples in CSV         |
+| Seq length    | 20                                                                                                   | input window size          |
+| Train batches | 12                                                                                                   | shuffled mini-batches      |
+| Test batches  | 3                                                                                                    | held-out windows           |
+| Epochs        | 100                                                                                                  | full passes over train set |
+| Batch size    | 32                                                                                                   | windows per step           |
+| Optimizer     | Adam                                                                                                 | lr=0.01                    |
+| Loss          | MSE                                                                                                  | next-step regression       |
+| Log file      | /Users/jianshangquan/App-Developemnt/ML-AI/experiment/recurrent-neural-network/output/train_sine.log | console + file             |
++---------------+------------------------------------------------------------------------------------------------------+----------------------------+
+
+Model architecture
++------------+-------------+--------------------+
+| Setting    | Value       | Notes              |
++------------+-------------+--------------------+
+| Input      | (B, 20, 1)  | sliding window     |
+| RNN        | H=64, L=1   | nn.RNN batch_first |
+| Output     | Linear(H→1) | next scalar        |
+| Parameters | 4,353       | trainable weights  |
++------------+-------------+--------------------+
+
+epoch   1/100 | train mse 0.171901 | time 0:00 | eta 0:32
+epoch  10/100 | train mse 0.000031 | time 0:01 | eta 0:11
+epoch  20/100 | train mse 0.000035 | time 0:02 | eta 0:09
+epoch  30/100 | train mse 0.000009 | time 0:03 | eta 0:07
+epoch  40/100 | train mse 0.000003 | time 0:04 | eta 0:06
+epoch  50/100 | train mse 0.000002 | time 0:05 | eta 0:05
+epoch  60/100 | train mse 0.000001 | time 0:06 | eta 0:04
+epoch  70/100 | train mse 0.000003 | time 0:07 | eta 0:03
+epoch  80/100 | train mse 0.000004 | time 0:08 | eta 0:02
+epoch  90/100 | train mse 0.000001 | time 0:09 | eta 0:01
+epoch 100/100 | train mse 0.128676 | time 0:10 | eta 0:00
+
+Test MSE:          0.044100
+Prediction plot:   /Users/jianshangquan/App-Developemnt/ML-AI/experiment/recurrent-neural-network/output/prediction_sine.png
+
+============================================================
+Training complete (sine)
+============================================================
+Completed at:     2026-11-16 00:31:33
+Completed time:   0:10  (10.6s)
+Final train mse:  0.128676
+Test mse:         0.044100
+Checkpoint:       /Users/jianshangquan/App-Developemnt/ML-AI/experiment/recurrent-neural-network/output/model_sine.pt
+============================================================
+Predict with: make predict TASK=sine STEPS=100
+
+# finished: 2026-11-16 00:31:33

@@ -1,67 +1,63 @@
-"""Load checkpoint and roll out multi-step predictions."""
+"""Load checkpoint and roll out forecasts (sine) or generate text."""
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any
 
 import matplotlib.pyplot as plt
 import torch
 from torch import Tensor
 
-from config import CKPT_PATH, DATA_PATH, OUTPUT_DIR, PREDICT_STEPS, SEQ_LEN, device
-from dataset import load_series
-from model import SimpleRNN
+from config import (
+    PREDICT_STEPS,
+    OUTPUT_DIR,
+    TaskName,
+    ckpt_path,
+    data_path,
+    device,
+)
+from dataset import CharVocab, load_series, load_text
+from model import CharRNN, SimpleRNN
 
 
-class RnnCheckpoint(TypedDict):
-    """Saved training artifacts needed for inference."""
-
-    model: dict[str, Tensor]
-    hidden_size: int
-    num_layers: int
-    seq_len: int
+def _load_checkpoint(task: TaskName) -> dict[str, Any]:
+    path = ckpt_path(task)
+    if not path.exists():
+        raise SystemExit(f"no checkpoint at {path}; run: make train TASK={task}")
+    return torch.load(path, map_location="cpu", weights_only=False)
 
 
 @torch.no_grad()
-def predict(steps: int = PREDICT_STEPS) -> None:
-    """Seed from the last training window and generate ``steps`` future values."""
-    if not CKPT_PATH.exists():
-        raise SystemExit(f"no checkpoint at {CKPT_PATH}; run make train first")
-    if not DATA_PATH.exists():
-        raise SystemExit(f"missing {DATA_PATH}")
+def predict_sine(steps: int = PREDICT_STEPS) -> None:
+    """Seed from the last sine window and generate ``steps`` future values."""
+    path = data_path("sine")
+    if not path.exists():
+        raise SystemExit(f"missing {path}")
 
-    compute_device: torch.device = device()
-    checkpoint: RnnCheckpoint = torch.load(
-        CKPT_PATH,
-        map_location="cpu",
-        weights_only=True,
-    )
-    seq_len: int = int(checkpoint["seq_len"])
-    model: SimpleRNN = SimpleRNN(
+    compute_device = device()
+    checkpoint = _load_checkpoint("sine")
+    seq_len = int(checkpoint["seq_len"])
+    model = SimpleRNN(
         hidden_size=int(checkpoint["hidden_size"]),
         num_layers=int(checkpoint["num_layers"]),
     ).to(compute_device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
 
-    series: Tensor = load_series(DATA_PATH)
-    # Seed window = last seq_len points of the recorded series.
-    window: Tensor = series[-seq_len:].clone()
+    series = load_series(path)
+    window = series[-seq_len:].clone()
     generated: list[float] = []
 
-    step: int
-    for step in range(steps):
-        x: Tensor = window.view(1, seq_len, 1).to(compute_device)
-        y_hat: Tensor
+    for _ in range(steps):
+        x = window.view(1, seq_len, 1).to(compute_device)
         y_hat, _ = model(x)
-        next_value: float = float(y_hat.item())
+        next_value = float(y_hat.item())
         generated.append(next_value)
-        # Slide window: drop oldest, append prediction.
         window = torch.cat([window[1:], torch.tensor([next_value])])
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    plot_path = OUTPUT_DIR / "forecast.png"
-    history: Tensor = series[-seq_len * 2 :]  # show a bit of context
+    plot_path = OUTPUT_DIR / "forecast_sine.png"
+    history = series[-seq_len * 2 :]
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.plot(range(len(history)), history.numpy(), label="history", linewidth=1.5)
     forecast_x = range(len(history), len(history) + steps)
@@ -80,3 +76,66 @@ def predict(steps: int = PREDICT_STEPS) -> None:
     suffix = "..." if steps > 8 else ""
     print(f"forecast ({steps} steps): [{preview}{suffix}]")
     print(f"plot: {plot_path}")
+
+
+@torch.no_grad()
+def predict_text(steps: int = PREDICT_STEPS, seed: str | None = None) -> None:
+    """Generate ``steps`` characters from a seed string (or file tail)."""
+    path = data_path("text")
+    if not path.exists():
+        raise SystemExit(f"missing {path}")
+
+    compute_device = device()
+    checkpoint = _load_checkpoint("text")
+    seq_len = int(checkpoint["seq_len"])
+    stoi: dict[str, int] = checkpoint["stoi"]
+    itos: dict[int, str] = {int(k): v for k, v in checkpoint["itos"].items()}
+    vocab = CharVocab(stoi=stoi, itos=itos)
+
+    model = CharRNN(
+        vocab_size=int(checkpoint["vocab_size"]),
+        embed_size=int(checkpoint["embed_size"]),
+        hidden_size=int(checkpoint["hidden_size"]),
+        num_layers=int(checkpoint["num_layers"]),
+    ).to(compute_device)
+    model.load_state_dict(checkpoint["model"])
+    model.eval()
+
+    text = load_text(path)
+    if seed is None or seed == "":
+        seed = text[-seq_len:]
+    if len(seed) < seq_len:
+        seed = (text[-seq_len:] + seed)[-seq_len:]
+    seed = seed[-seq_len:]
+
+    window = vocab.encode(seed).clone()
+    generated_ids: list[int] = []
+
+    for _ in range(steps):
+        x = window.view(1, seq_len).to(compute_device)
+        logits, _ = model(x)
+        # Greedy decode (argmax). Swap for multinomial for more variety.
+        next_id = int(logits.argmax(dim=1).item())
+        generated_ids.append(next_id)
+        window = torch.cat([window[1:], torch.tensor([next_id], dtype=torch.long)])
+
+    generated = vocab.decode(generated_ids)
+    out_path = OUTPUT_DIR / "forecast_text.txt"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(f"SEED:\n{seed}\n\nGENERATED:\n{generated}\n", encoding="utf-8")
+
+    print(f"seed ({seq_len} chars): {seed!r}")
+    print(f"generated ({steps} chars): {generated!r}")
+    print(f"saved: {out_path}")
+
+
+def predict(
+    task: TaskName = "sine",
+    steps: int = PREDICT_STEPS,
+    seed: str | None = None,
+) -> None:
+    """Dispatch to sine forecast or text generation."""
+    if task == "sine":
+        predict_sine(steps=steps)
+    else:
+        predict_text(steps=steps, seed=seed)

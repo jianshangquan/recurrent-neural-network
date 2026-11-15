@@ -1,6 +1,8 @@
 PYTHON ?= python3
 
+TASK ?= sine
 STEPS ?= 100
+SEED ?=
 
 .PHONY: train predict clean data
 
@@ -13,10 +15,18 @@ w.writerow(['index', 'value']); w.writerows(rows); f.close(); \
 print(f'wrote {p} ({len(rows)} samples)')"
 
 train: data
-	$(PYTHON) src/main.py train
+	$(PYTHON) src/main.py train --task $(TASK)
 
 predict:
-	$(PYTHON) src/main.py predict --steps $(STEPS)
+ifeq ($(TASK),text)
+ifneq ($(SEED),)
+	$(PYTHON) src/main.py predict --task text --steps $(STEPS) --seed "$(SEED)"
+else
+	$(PYTHON) src/main.py predict --task text --steps $(STEPS)
+endif
+else
+	$(PYTHON) src/main.py predict --task sine --steps $(STEPS)
+endif
 
 # Remove generated artifacts (keeps dataset/ and source).
 clean:

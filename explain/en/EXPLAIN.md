@@ -10,7 +10,7 @@ It is a **tiny sequence model**. It is **not** an LSTM, GRU, or Transformer.
 
 ## 0. Big picture
 
-![Big picture](assets/00-big-picture.svg)
+![Big picture](assets/00-big-picture.png)
 
 | Piece | Role |
 |-------|------|
@@ -110,7 +110,7 @@ h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
 | `h_t` | updated memory |
 | `W_ih`, `W_hh` | learnable weights (input→hidden, hidden→hidden) |
 
-![Hidden state unroll](assets/01-hidden-state.svg)
+![Hidden state unroll](assets/01-hidden-state.png)
 
 ```text
 h_0 = 0
@@ -149,7 +149,7 @@ last [B, 32]
 y_hat [B, 1]
 ```
 
-![Architecture](assets/02-architecture.svg)
+![Architecture](assets/02-architecture.png)
 
 ### Parameter count (≈ 1,153)
 
@@ -260,7 +260,7 @@ for step in 1 .. STEPS:
   window = window[1:] + [y_hat]   # slide: drop oldest, add prediction
 ```
 
-![Autoregressive forecast](assets/03-forecast.svg)
+![Autoregressive forecast](assets/03-forecast.png)
 
 This is **autoregressive**: errors can compound over many steps. One-step test MSE can look excellent while a long forecast slowly drifts — that is expected for a tiny vanilla RNN.
 

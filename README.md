@@ -1,10 +1,18 @@
 # Simple RNN (PyTorch)
 
-Vanilla recurrent network that predicts the **next value** of a sine wave from a short sliding window.
+Vanilla recurrent network with **two tasks**:
+
+| Task | Data | Goal | Loss |
+|------|------|------|------|
+| `sine` | `dataset/sine_wave.csv` | next float value | MSE |
+| `text` | `dataset/sample.txt` | next character | CrossEntropy |
 
 ```text
-window [t … t+T-1]  →  nn.RNN  →  Linear  →  value at t+T
+sine:  window of floats  →  nn.RNN  →  Linear(H→1)       →  next value
+text:  window of char ids →  Embed → nn.RNN → Linear(H→V) →  next char
 ```
+
+You **cannot** feed text into the sine model as-is: numbers are continuous regression; characters are discrete classes (need embedding + vocab + CrossEntropy).
 
 ## Setup
 
@@ -17,25 +25,37 @@ pip install -r requirements.txt
 ## Train
 
 ```bash
-make train
-# or: python3 src/main.py train
+make train                 # default: sine
+make train TASK=text       # character-level text
+# or: python3 src/main.py train --task text
 ```
 
-Generates `dataset/sine_wave.csv` if missing, then trains. Writes:
+Writes:
 
-- `output/model.pt` — weights + architecture metadata
-- `output/train.log` — console-mirrored training log
-- `output/prediction.png` — test actual vs predicted
+- `output/model_sine.pt` or `output/model_text.pt`
+- `output/train_sine.log` / `output/train_text.log`
+- `output/prediction_sine.png` (sine only)
 
 ## Predict
 
 ```bash
-make predict
-make predict STEPS=200
-# or: python3 src/main.py predict --steps 200
+make predict TASK=sine STEPS=100
+make predict TASK=text STEPS=200
+make predict TASK=text STEPS=200 SEED="To be or not to be"
 ```
 
-Autoregressive rollout from the end of the series → `output/forecast.png`.
+- sine → `output/forecast_sine.png`
+- text → `output/forecast_text.txt`
+
+## Custom text
+
+Replace or edit `dataset/sample.txt` (any UTF-8 plain text), then:
+
+```bash
+make clean
+make train TASK=text
+make predict TASK=text STEPS=300
+```
 
 ## Clean
 
@@ -43,11 +63,9 @@ Autoregressive rollout from the end of the series → `output/forecast.png`.
 make clean
 ```
 
-Removes `output/` (checkpoint, logs, plots). Does not touch `dataset/` or source.
+Removes `output/`. Does not touch `dataset/` or source.
 
 ## Explain
-
-Step-by-step guide (with SVG diagrams in `explain/{en,cn,mm}/assets/`):
 
 - English: [`explain/en/EXPLAIN.md`](explain/en/EXPLAIN.md)
 - 中文: [`explain/cn/EXPLAIN.md`](explain/cn/EXPLAIN.md)
@@ -57,13 +75,12 @@ Step-by-step guide (with SVG diagrams in `explain/{en,cn,mm}/assets/`):
 
 | Path | Description |
 |------|-------------|
-| `src/model.py` | `SimpleRNN` — `nn.RNN` + linear head |
-| `src/dataset.py` | Load CSV + sliding windows |
-| `src/train.py` | Train loop, checkpoint |
-| `src/evaluate.py` | Held-out MSE + prediction plot |
-| `src/predict.py` | Multi-step forecast |
-| `src/logger.py` | Console + `train.log` logger |
-| `src/config.py` | Paths, seq len, epochs, LR, device |
-| `src/main.py` | CLI (`train` / `predict`) |
-| `dataset/sine_wave.csv` | Synthetic sine series |
-| `output/` | Checkpoint, log, plots |
+| `src/model.py` | `SimpleRNN` (sine) + `CharRNN` (text) |
+| `src/dataset.py` | CSV windows + char vocab / windows |
+| `src/train.py` | Train loop per task |
+| `src/evaluate.py` | MSE (sine) / accuracy (text) |
+| `src/predict.py` | Forecast / generate |
+| `src/config.py` | Paths, sizes, `TASK` helpers |
+| `dataset/sine_wave.csv` | Numeric series |
+| `dataset/sample.txt` | Character corpus |
+| `output/` | Checkpoints, logs, plots |

@@ -10,4 +10,4 @@ Step-by-step notes for this project’s vanilla RNN (sine window → next value)
 | 中文 | [cn/EXPLAIN.md](cn/EXPLAIN.md) |
 | မြန်မာ | [mm/EXPLAIN.md](mm/EXPLAIN.md) |
 
-Diagrams live in each language folder under `assets/`.
+Diagrams (PNG) live in each language folder under `assets/`.

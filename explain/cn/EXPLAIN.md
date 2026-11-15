@@ -10,7 +10,7 @@
 
 ## 0. 总览
 
-![总览](assets/00-big-picture.svg)
+![总览](assets/00-big-picture.png)
 
 | 部分 | 作用 |
 |------|------|
@@ -110,7 +110,7 @@ h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
 | `h_t` | 更新后的记忆 |
 | `W_ih`, `W_hh` | 可学习权重（输入→隐藏，隐藏→隐藏） |
 
-![隐藏状态展开](assets/01-hidden-state.svg)
+![隐藏状态展开](assets/01-hidden-state.png)
 
 ```text
 h_0 = 0
@@ -149,7 +149,7 @@ last [B, 32]
 y_hat [B, 1]
 ```
 
-![结构](assets/02-architecture.svg)
+![结构](assets/02-architecture.png)
 
 ### 参数量（约 1,153）
 
@@ -260,7 +260,7 @@ for step in 1 .. STEPS:
   window = window[1:] + [y_hat]   # 滑动：丢掉最旧，加入预测
 ```
 
-![自回归预报](assets/03-forecast.svg)
+![自回归预报](assets/03-forecast.png)
 
 这是**自回归**：多步后误差会累积。单步测试 MSE 可以很好，而长预报慢慢漂移——对小原生 RNN 来说很正常。
 

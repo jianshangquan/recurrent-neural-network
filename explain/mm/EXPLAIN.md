@@ -11,7 +11,7 @@ sine CSV → sliding window → vanilla `nn.RNN` → နောက်တန်ဖ
 
 ## ၀။ ပုံကြီး
 
-![ပုံကြီး](assets/00-big-picture.svg)
+![ပုံကြီး](assets/00-big-picture.png)
 
 | အပိုင်း | အခန်းကဏ္ဍ |
 |---------|-----------|
@@ -112,7 +112,7 @@ h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
 | `h_t` | အပ်ဒိတ်လုပ်ပြီး မှတ်ဉာဏ် |
 | `W_ih`, `W_hh` | သင်ယူနိုင်သော ကိုယ်အလေးချိန်များ |
 
-![Hidden state unroll](assets/01-hidden-state.svg)
+![Hidden state unroll](assets/01-hidden-state.png)
 
 ```text
 h_0 = 0
@@ -151,7 +151,7 @@ last [B, 32]
 y_hat [B, 1]
 ```
 
-![Architecture](assets/02-architecture.svg)
+![Architecture](assets/02-architecture.png)
 
 ### Parameter အရေအတွက် (≈ 1,153)
 
@@ -264,7 +264,7 @@ for step in 1 .. STEPS:
   window = window[1:] + [y_hat]   # ရှေးအကျဆုံး ဖယ်၊ ခန့်မှန်း ထည့်
 ```
 
-![Autoregressive forecast](assets/03-forecast.svg)
+![Autoregressive forecast](assets/03-forecast.png)
 
 ဤသည် **autoregressive** ဖြစ်သည် — အဆင့်များစွာတွင် အမှား စုပုံနိုင်သည်။  
 တစ်ဆင့် test MSE ကောင်းနေသော်လည်း ရှည် forecast သည် တဖြည်းဖြည်း ရွေ့နိုင်သည် — သေးငယ်သော vanilla RNN အတွက် မျှော်လင့်ရသည်။
