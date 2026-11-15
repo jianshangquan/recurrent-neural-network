@@ -1,9 +1,9 @@
-# Simple RNN (PyTorch)
+# Simple RNN (NumPy, from scratch)
 
-Vanilla character-level RNN: predict the **next character** from a short window.
+Vanilla character-level RNN **without PyTorch**: embedding + tanh RNN + softmax, with manual BPTT.
 
 ```text
-window of char ids  →  Embedding  →  nn.RNN  →  Linear(H→V)  →  next char
+ids  →  E[ids]  →  h_t = tanh(x W_xh + h W_hh + b)  →  logits = h W_hy + b
 ```
 
 ## Setup
@@ -23,7 +23,7 @@ make train
 
 Uses `dataset/text/sample.txt`. Writes:
 
-- `output/model.pt` — weights + vocab
+- `output/model.npz` — weights + vocab
 - `output/train.log` — console-mirrored training log
 
 ## Predict
@@ -32,28 +32,19 @@ Uses `dataset/text/sample.txt`. Writes:
 make predict
 make predict STEPS=200
 make predict STEPS=200 SEED="To be or not to be"
-# or: python3 src/main.py predict --steps 200 --seed "To be or not to be"
 ```
 
 Writes `output/forecast.txt`.
 
 ## Custom text
 
-Replace or edit `dataset/text/sample.txt` (any UTF-8 plain text), then:
-
-```bash
-make clean
-make train
-make predict STEPS=300
-```
+Edit `dataset/text/sample.txt`, then `make clean && make train`.
 
 ## Clean
 
 ```bash
 make clean
 ```
-
-Removes `output/`. Does not touch `dataset/` or source.
 
 ## Explain
 
@@ -65,12 +56,22 @@ Removes `output/`. Does not touch `dataset/` or source.
 
 | Path | Description |
 |------|-------------|
-| `src/model.py` | `CharRNN` — Embed + `nn.RNN` + linear head |
-| `src/dataset.py` | Text → char vocab + sliding windows |
-| `src/train.py` | Train loop, checkpoint |
+| `src/model.py` | `CharRNN` forward + BPTT |
+| `src/optim.py` | NumPy Adam |
+| `src/dataset.py` | Text → vocab + windows + batches |
+| `src/train.py` | Train loop, `model.npz` |
 | `src/evaluate.py` | Held-out loss + accuracy |
 | `src/predict.py` | Character generation |
-| `src/config.py` | Paths, seq len, epochs, LR, device |
-| `src/main.py` | CLI (`train` / `predict`) |
+| `src/config.py` | Paths, sizes, LR |
 | `dataset/text/sample.txt` | Character corpus |
 | `output/` | Checkpoint, log, forecast |
+
+## vs PyTorch
+
+| Piece | Here (NumPy) | PyTorch |
+|-------|--------------|---------|
+| Embed | `E[ids]` table | `nn.Embedding` |
+| RNN step | hand-written `tanh(...)` | `nn.RNN` |
+| Gradients | manual BPTT in `backward` | `loss.backward()` |
+| Update | NumPy Adam in `optim.py` | `torch.optim.Adam` |
+| Checkpoint | `np.savez` → `.npz` | `torch.save` → `.pt` |

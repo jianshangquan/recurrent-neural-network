@@ -12,7 +12,7 @@ from train import train
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Simple RNN — character-level next-char prediction",
+        description="Simple RNN (NumPy) — character-level next-char prediction",
     )
     subparsers = parser.add_subparsers(dest="cmd", required=True)
     subparsers.add_parser("train")

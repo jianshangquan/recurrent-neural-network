@@ -1,8 +1,8 @@
 # Simple RNN — 完整逐步说明
 
-本文按本仓库的真实流程讲解：正弦 CSV → 滑动窗口 → 原生 `nn.RNN` → 下一步 MSE → 自回归预测。
+本文按本仓库的真实流程讲解：文本 → 字符 id → 滑动窗口 → **NumPy CharRNN**（手写前向 + BPTT）→ 下一字符 → 自回归生成。
 
-这是一个**很小的序列模型**。它**不是** LSTM、GRU，也不是 Transformer。
+这是一个**从零实现的小型序列模型**。不用 PyTorch。它**不是** LSTM、GRU，也不是 Transformer。
 
 [English](../en/EXPLAIN.md) · [မြန်မာမူ](../mm/EXPLAIN.md)
 
@@ -14,101 +14,87 @@
 
 | 部分 | 作用 |
 |------|------|
-| **窗口** | 最近 `SEQ_LEN=20` 个值 |
-| **RNN** | 逐步读窗口，并维护**隐藏状态** |
-| **线性头** | 把最后的隐藏向量映射成一个下一步值 |
-| **训练** | 预测值与真实下一步的 MSE |
-| **预测** | 把预测再喂回去（自回归展开） |
+| **文本** | `dataset/text/sample.txt` 当作字符流 |
+| **词表** | 唯一字符 → 整数 id |
+| **窗口** | 最近 `SEQ_LEN=20` 个字符 id |
+| **嵌入** | 查表 `E[id]` → 向量 |
+| **RNN** | 每步用 `tanh` 更新隐藏状态 `h` |
+| **输出头** | 最终 `h` → 词表上的 logits |
+| **训练** | Softmax 交叉熵 + **手写 BPTT** + NumPy Adam |
+| **预测** | 贪心取下一字符，再塞回窗口 |
 
 ```text
-dataset/sine/sine_wave.csv
+dataset/text/sample.txt
         │
-        ▼  滑动窗口  (src/dataset.py)
-  x: [B, 20, 1]   y: [B, 1]
+        ▼  字符词表 + 窗口  (src/dataset.py)
+  x: [B, 20] ids    y: [B] next-id
         │
-        ▼  SimpleRNN  (src/model.py)
-  nn.RNN → 最后时间步 → Linear(H→1)
+        ▼  CharRNN  (src/model.py)  — 仅 NumPy
+  E[ids] → h_t = tanh(...) → logits = h W_hy + b
         │
         ▼  训练  (src/train.py)
-  MSE + Adam → output/model.pt
+  CE + BPTT + Adam → output/model.npz
         │
         ▼  预测  (src/predict.py)
-  种子窗口 → 展开 N 步未来 → forecast.png
+  种子 → 展开 N 个字符 → forecast.txt
 ```
 
-**直觉：** MLP 看到的是一个固定向量。RNN 看到的是**序列**，每一步更新记忆 (`h`)，因此**顺序很重要**。
+**直觉：** MLP 看到的是一个固定向量。RNN 看到的是**序列**，每读一个字符就改写一张便利贴（`h`），因此**顺序很重要**。
+
+**为什么不用 PyTorch？** 为了让每一步都看得见：嵌入表、RNN 公式、softmax CE、BPTT、Adam —— 全是纯 NumPy。
 
 ---
 
 ## 1. 为什么这里用 RNN？
 
-正弦波是**时间序列**：下一步取决于近期历史，而不是单个无关数字。
+文本是**序列**：下一个字符取决于近期历史（`"th"` 后面经常是 `"e"`）。
 
-| 做法 | 看到什么 | 适合下一步预测吗？ |
-|------|----------|-------------------|
-| 单个标量 → Linear | 只有 `x_t` | 弱（没有相位/历史） |
-| 展平窗口 → MLP | 20 个数当一袋 | 能用，但没有显式时间顺序 |
+| 做法 | 看到什么 | 适合下一字符吗？ |
+|------|----------|------------------|
+| 字符袋 → MLP | 无序 id | 弱 |
+| 展平窗口 → MLP | 20 个 id 当一袋 | 能用，但没有共享时间步 |
 | **RNN 扫过窗口** | 20 步 + 隐藏状态 | 对序列更自然 |
 
-我们刻意使用**原生 RNN**：零件少，`src/model.py` 好读。
+我们刻意使用**原生 tanh RNN**：矩阵少，`src/model.py` 里的 BPTT 好读。
 
 ---
 
-## 2. 数据：正弦 CSV + 滑动窗口
+## 2. 数据：文本 → id → 窗口
 
-文件：`dataset/sine/sine_wave.csv`（由 `make data` / `make train` 生成）。
+文件：`dataset/text/sample.txt`（UTF-8 纯文本）。
 
-```text
-index,value
-0,0.0
-1,0.09983341664
-2,0.19866933079
-...
-```
-
-500 个样本：`sin(i * 0.1)`。
-
-### 滑动窗口
-
-`src/dataset.py` → `make_windows`：
+1. 词表 = 排序后的唯一字符 → `stoi` / `itos`
+2. 整文件编码成一维 id 数组
+3. 滑动窗口：
 
 ```text
-series:  v0  v1  v2  ...  v19  v20  v21  ...
-          └────── 窗口 ──────┘   ▲
-                                 │
-                            目标（下一个值）
+ids:  c0  c1  c2  ...  c19  c20  c21  ...
+       └────── 窗口 ──────┘   ▲
+                              │
+                         目标（下一字符 id）
 ```
 
-- 输入 `x[i] = series[i : i+20]` → `(20,)`，再扩成 `(20, 1)`
-- 目标 `y[i] = series[i+20]` → `(1,)`
-- 样本数 = `500 - 20 = 480`
-- 划分：**80% 训练 / 20% 测试**（连续切分）
-
-DataLoader 中的形状：
-
-```text
-x: (batch, 20, 1)
-y: (batch, 1)
-```
-
-`nn.RNN` 的 `batch_first=True` 与此一致。
+- 输入 `x[i] = ids[i : i+20]` → `(20,)`
+- 目标 `y[i] = ids[i+20]` → 标量 id
+- 划分：**80% 训练 / 20% 测试**
+- 批次：NumPy `BatchIter`（没有 `DataLoader`）
 
 ---
 
 ## 3. 什么是隐藏状态？
 
-每个时间步 `t`，原生 RNN 大致做：
+每个时间步 `t`：
 
 ```text
-h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
+h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
 ```
 
 | 符号 | 含义 |
 |------|------|
-| `x_t` | 第 `t` 步输入（这里是 1 个数） |
+| `emb_t` | 第 `t` 步字符的嵌入（`E[id]`） |
 | `h_{t-1}` | 上一步的记忆 |
 | `h_t` | 更新后的记忆 |
-| `W_ih`, `W_hh` | 可学习权重（输入→隐藏，隐藏→隐藏） |
+| `W_xh`, `W_hh` | 可学习矩阵 |
 
 ![隐藏状态展开](assets/01-hidden-state.png)
 
@@ -116,160 +102,132 @@ h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
 h_0 = 0
   │
   ▼
-x_0 → RNN cell → h_1 → out_0
+id_0 → E → emb_0 → RNN cell → h_1
   │
   ▼
-x_1 → RNN cell → h_2 → out_1
+id_1 → E → emb_1 → RNN cell → h_2
   │
   ▼
  ...
   │
   ▼
-x_19 → RNN cell → h_20 → out_19   ← 我们用这最后输出
+id_19 → E → emb_19 → RNN cell → h_20  ← 用来算 logits
 ```
 
-循环就是 **隐藏状态 → 下一步**。按时间展开后，像一条**共享同一组权重**的深链。
+每一步**复用同一组权重**（这就是循环）。
 
 ---
 
 ## 4. 本仓库的结构
 
-`src/model.py` 中的 `SimpleRNN`（默认见 `src/config.py`）：
+`src/model.py` 中的 `CharRNN`：
 
 ```text
-x  [B, 20, 1]
+ids  [B, 20]
  │
- ▼  nn.RNN(input_size=1, hidden_size=32, num_layers=1, batch_first=True)
-out [B, 20, 32]    h_n [1, B, 32]
+ ▼  嵌入表 E[V, E]
+emb  [B, 20, 32]
  │
- ▼  out[:, -1, :]     # 只要最后时间步
-last [B, 32]
+ ▼  for t in 0..19:
+ │     h = tanh(emb_t @ W_xh + h @ W_hh + b_h)
  │
- ▼  Linear(32 → 1)
-y_hat [B, 1]
+ ▼  logits = h @ W_hy + b_y     [B, V]
 ```
 
 ![结构](assets/02-architecture.png)
 
-### 参数量（约 1,153）
+默认（`src/config.py`）：`SEQ_LEN=20`，`EMBED_SIZE=32`，`HIDDEN_SIZE=64`。
 
-| 模块 | 计算 | 数量 |
-|------|------|-----:|
-| RNN 输入→隐藏 | `1×32` 权重 + `32` 偏置 | 64 |
-| RNN 隐藏→隐藏 | `32×32` 权重 + `32` 偏置 | 1,056 |
-| 线性头 | `32×1` 权重 + `1` 偏置 | 33 |
-| **合计** | | **1,153** |
+### 参数（V≈44 时约 1 万）
 
-PyTorch 的 `nn.RNN` 把两套线性映射和偏置装在 cell 里。我们只额外加了最终的 `fc` 头。
+| 模块 | 形状 |
+|------|------|
+| `E` | `[V, 32]` |
+| `W_xh` | `[32, 64]` |
+| `W_hh` | `[64, 64]` |
+| `b_h` | `[64]` |
+| `W_hy` | `[64, V]` |
+| `b_y` | `[V]` |
 
-### 为什么取最后时间步？
+### 为什么损失只看最后时间步？
 
-对于**下一步预测**，最后的隐藏向量已经“看过”整个窗口。更早的 `out[:, t, :]` 是中间摘要；算损失时我们不用它们。
-
----
-
-## 5. 一次前向（形状）
-
-```text
-batch_x:     (32, 20, 1)     # BATCH_SIZE=32, SEQ_LEN=20
-     │
-     ▼  self.rnn(x)
-out:         (32, 20, 32)
-h_n:         (1, 32, 32)     # (num_layers, batch, hidden)
-     │
-     ▼  out[:, -1, :]
-last:        (32, 32)
-     │
-     ▼  self.fc(last)
-prediction:  (32, 1)
-```
-
-代码路径（`src/model.py`）：
-
-```text
-out, h_n = self.rnn(x, h)
-last = out[:, -1, :]
-prediction = self.fc(last)
-return prediction, h_n
-```
+和“下一个 token”训练一样：读完整窗后只预测**一个**下一字符。BPTT 仍会穿过全部 20 步，让前面的字符也能起作用。
 
 ---
 
-## 6. 训练循环
+## 5. 损失与准确率
 
-`src/train.py` — 思路与 3-neuron 项目同族，但对窗口做**小批量**。
+对 logits 与真实下一 id 做 softmax 交叉熵（`model.loss_and_acc`）：
+
+```text
+probs = softmax(logits)
+loss  = -mean(log probs[row, target])
+acc   = mean(argmax(probs) == target)
+```
+
+反传用的 `d_logits`：`probs - one_hot(target)`（按 batch 平均）。
+
+---
+
+## 6. 手写 BPTT（关键部分）
+
+若用 PyTorch 会写 `loss.backward()`。这里由 `model.backward(cache, d_logits)` 手算：
+
+1. 由 `d_logits` 得到 `W_hy`、`b_y` 的梯度
+2. `d_h` 进入最后隐藏状态
+3. 对 `t = T-1 … 0`：
+   - 过 `tanh`：`d_pre = d_h * (1 - h²)`
+   - 进入 `W_xh`、`W_hh`、`b_h`、嵌入行
+   - `d_h ←` 上一步
+4. NumPy Adam（`src/optim.py`）更新六组参数
+
+这个**沿时间回传**的循环就是 BPTT（Backpropagation Through Time）。
+
+---
+
+## 7. 训练循环
+
+`src/train.py`：
 
 ```text
 for each epoch:
   for each batch (x, y):
-    pred, _ = model(x)
-    loss = MSE(pred, y)
-    loss.backward()
-    optimizer.step()   # Adam, lr=0.01
+    logits, cache = model.forward(x)
+    loss, acc, d_logits = model.loss_and_acc(logits, y)
+    grads = model.backward(cache, d_logits)
+    optimizer.step(model, grads)   # NumPy Adam
 ```
 
-| 超参数 | 默认 | 位置 |
-|--------|-----:|------|
-| `EPOCHS` | 100 | `config.py` |
-| `BATCH_SIZE` | 32 | `config.py` |
-| `LR` | 0.01 | `config.py` |
-| `SEQ_LEN` | 20 | `config.py` |
-| `HIDDEN_SIZE` | 32 | `config.py` |
-| 损失 | MSE | 下一步回归 |
-| 优化器 | Adam | |
-
-训练后：
-
-| 产物 | 含义 |
-|------|------|
-| `output/model.pt` | 权重 + `hidden_size` / `num_layers` / `seq_len` |
-| `output/train.log` | 控制台镜像日志 |
-| `output/prediction.png` | 测试集真实 vs 预测（单步） |
-
-检查点字段（`src/predict.py` 中的 `RnnCheckpoint`）：
-
-```text
-model, hidden_size, num_layers, seq_len
-```
-
----
-
-## 7. 评估（单步）
-
-`src/evaluate.py` 在测试窗口上跑，**不**把预测再喂回去：
-
-```text
-for each test window:
-  pred = model(window)          # 一个下一步
-  与真实 series[t+20] 比较
-```
-
-这衡量的是**教师强制 / 单步**精度（MSE）。比长程展开容易，因为每个输入窗口仍是真实数据。
-
----
-
-## 8. 预测：自回归预报
-
-`src/predict.py` 从 CSV **最后 20 个点**开始，然后循环：
-
-```text
-window = series[-20:]
-for step in 1 .. STEPS:
-  y_hat = model(window)           # → 一个浮点数
-  把 y_hat 追加到预报
-  window = window[1:] + [y_hat]   # 滑动：丢掉最旧，加入预测
-```
-
-![自回归预报](assets/03-forecast.png)
-
-这是**自回归**：多步后误差会累积。单步测试 MSE 可以很好，而长预报慢慢漂移——对小原生 RNN 来说很正常。
-
-写出 `output/forecast.png`。
+写出 `output/model.npz`（权重 + `chars` 词表）和 `output/train.log`。
 
 ```bash
-make predict
-make predict STEPS=200
+make train
 ```
+
+---
+
+## 8. 预测：自回归字符
+
+`src/predict.py`：
+
+```text
+window = 最后 20 个字符（或 --seed）
+for step in 1 .. STEPS:
+  next_id = argmax(model(window))
+  追加字符
+  window = window[1:] + [next_id]
+```
+
+![自回归生成](assets/03-forecast.png)
+
+写出 `output/forecast.txt`。
+
+```bash
+make predict STEPS=200
+make predict STEPS=200 SEED="To be or not to be"
+```
+
+长生成时误差会累积——对小原生 RNN 来说很正常。
 
 ---
 
@@ -277,69 +235,76 @@ make predict STEPS=200
 
 | 术语 | 在本仓库中 |
 |------|------------|
-| **序列（Sequence）** | 有序的正弦采样 |
-| **窗口 / seq_len** | 作为一例输入的 20 个过去值 |
-| **隐藏状态 `h`** | RNN 记忆向量（长度 32） |
-| **时间步（Timestep）** | 窗口内的一个位置 |
-| **循环（Recurrence）** | 同一 RNN cell 在时间上复用 |
-| **单步预测** | 用真实窗口预测 `t+1` |
-| **自回归（Autoregressive）** | 预测后再把预测喂回去 |
-| **参数（Parameter）** | RNN 权重/偏置 + 线性头（约 1,153） |
-| **超参数（Hyperparameter）** | `SEQ_LEN`、`HIDDEN_SIZE`、`LR`、`EPOCHS`… |
-| **MSE** | 下一步值的均方误差 |
-| **Epoch** | 扫完一遍训练窗口 |
-| **Batch** | 一次一起更新的若干窗口 |
+| **字符 / token** | 文本里的一个 Unicode 字符 |
+| **词表（Vocab）** | 唯一字符 ↔ 整数 id |
+| **嵌入（Embedding）** | 表 `E` 的一行 |
+| **隐藏状态 `h`** | RNN 记忆向量（长度 64） |
+| **BPTT** | 穿过 20 步窗口的反向传播 |
+| **自回归** | 把预测字符再喂回去 |
+| **参数** | `E`, `W_xh`, `W_hh`, `b_h`, `W_hy`, `b_y` |
+| **检查点** | `output/model.npz` |
 
 ---
 
-## 10. 原生 RNN vs LSTM / GRU / Transformer
+## 10. NumPy vs PyTorch（同一思路）
+
+| 部分 | 这里（NumPy） | 常见 PyTorch |
+|------|---------------|--------------|
+| 嵌入 | `E[ids]` | `nn.Embedding` |
+| RNN 一步 | 手写 `tanh(...)` | `nn.RNN` |
+| 梯度 | `backward` BPTT | `loss.backward()` |
+| 更新 | `src/optim.py` Adam | `torch.optim.Adam` |
+| 保存 | `np.savez` → `.npz` | `torch.save` → `.pt` |
+
+---
+
+## 11. 原生 RNN vs LSTM / GRU / Transformer
 
 | 模型 | 记忆方式 | 典型用途 |
 |------|----------|----------|
 | **原生 RNN**（本仓库） | 单个 `h` + tanh | 短序列、教学 |
-| **LSTM / GRU** | 门控记忆 | 更长序列、早期 NLP |
-| **Transformer** | 对所有位置做注意力 | 现代 NLP / LLM |
-
-原生 RNN 在长依赖上可能有**梯度消失**。我们的窗口只有 20，信号又是平滑正弦，所以普通 RNN 足够。
+| **LSTM / GRU** | 门控记忆 | 更长序列 |
+| **Transformer** | 位置间注意力 | 现代 NLP / LLM |
 
 ---
 
-## 11. 心智图像
+## 12. 心智图像
 
-想象从左到右读正弦波，手里有一张便利贴（`h`）：
+从左到右读文本，手里有一张便利贴（`h`）：
 
-1. 看到 `x_0` → 在便利贴上写摘要  
-2. 看到 `x_1` → 用旧便利贴 + 新值改写  
-3. … 一直到 `x_19`  
-4. 读最终便利贴 → 猜波上的下一个高度  
+1. 看到字符 → 查嵌入 → 改写便利贴  
+2. 重复 20 次  
+3. 读便利贴 → 选出最可能的下一字符  
+4. 生成时：把该字符接上并滑动窗口  
 
-训练就是在调整“如何改写便利贴”的规则（权重），让猜测贴近真实下一步。
+训练就是在调整“如何改写便利贴”的规则（权重），让猜测贴近真实下一字符。
 
 ---
 
-## 12. 文件对照
+## 13. 文件对照
 
 | 路径 | 作用 |
 |------|------|
-| `src/config.py` | 路径、`SEQ_LEN`、尺寸、设备 |
-| `src/dataset.py` | CSV → 窗口 → DataLoader |
-| `src/model.py` | `SimpleRNN` |
-| `src/train.py` | 训练 + 检查点 |
-| `src/evaluate.py` | 测试 MSE + `prediction.png` |
-| `src/predict.py` | 多步预报 |
-| `src/logger.py` | 控制台 + `train.log` |
-| `src/main.py` | `train` / `predict` CLI |
-| `dataset/sine/sine_wave.csv` | 合成序列 |
-| `output/` | `model.pt`、日志、图 |
+| `src/config.py` | 路径、尺寸、LR |
+| `src/dataset.py` | 文本 → 词表 → 窗口 → batch |
+| `src/model.py` | `CharRNN` 前向 + BPTT |
+| `src/optim.py` | NumPy Adam |
+| `src/train.py` | 训练 → `model.npz` |
+| `src/evaluate.py` | 测试 loss / 准确率 |
+| `src/predict.py` | 生成字符 |
+| `src/main.py` | CLI |
+| `dataset/text/sample.txt` | 语料 |
+| `output/` | 检查点、日志、预报 |
 
 ---
 
-## 13. 命令
+## 14. 命令
 
 ```bash
-make train                 # 需要时生成数据 + 训练
-make predict STEPS=100     # 预报
-make clean                 # 清空 output/
+make train
+make predict STEPS=100
+make predict STEPS=200 SEED="To be or not to be"
+make clean
 ```
 
 ---

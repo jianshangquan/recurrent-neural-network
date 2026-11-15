@@ -1,6 +1,6 @@
 # Simple RNN Explain
 
-Step-by-step notes for this project’s vanilla RNN (sine window → next value).
+Step-by-step notes for this project’s **NumPy CharRNN** (text → next character, manual BPTT).
 
 ## Languages
 

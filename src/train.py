@@ -1,4 +1,4 @@
-"""Train CharRNN on text and save a checkpoint."""
+"""Train NumPy CharRNN on text and save ``output/model.npz``."""
 
 from __future__ import annotations
 
@@ -6,10 +6,7 @@ import platform
 import time
 from datetime import datetime
 
-import torch
-import torch.nn as nn
-from torch import Tensor
-from torch.optim import Adam
+import numpy as np
 
 from config import (
     BATCH_SIZE,
@@ -20,24 +17,22 @@ from config import (
     HIDDEN_SIZE,
     LOG_EVERY,
     LR,
-    NUM_LAYERS,
     OUTPUT_DIR,
     SEQ_LEN,
-    device,
 )
-from dataset import load_dataloaders
+from dataset import load_splits
 from evaluate import evaluate
 from logger import TrainLogger, eta, format_elapsed, print_table
 from model import CharRNN
+from optim import Adam
 
 
 def train() -> None:
-    """Fit ``CharRNN`` on character windows → ``output/model.pt``."""
+    """Fit ``CharRNN`` with Adam + BPTT (no PyTorch)."""
     if not DATA_PATH.exists():
         raise SystemExit(f"Missing {DATA_PATH}")
 
-    compute_device = device()
-    train_loader, test_loader, ids, vocab = load_dataloaders(
+    train_batches, test_batches, ids, vocab = load_splits(
         path=DATA_PATH,
         seq_len=SEQ_LEN,
         batch_size=BATCH_SIZE,
@@ -47,11 +42,8 @@ def train() -> None:
         vocab_size=vocab.size,
         embed_size=EMBED_SIZE,
         hidden_size=HIDDEN_SIZE,
-        num_layers=NUM_LAYERS,
-    ).to(compute_device)
-    loss_function: nn.CrossEntropyLoss = nn.CrossEntropyLoss()
-    optimizer = Adam(model.parameters(), lr=LR)
-    num_parameters = sum(p.numel() for p in model.parameters())
+    )
+    optimizer = Adam(model, lr=LR)
 
     log_path = OUTPUT_DIR / "train.log"
     logger = TrainLogger(log_path)
@@ -60,17 +52,17 @@ def train() -> None:
             "Training setup",
             [
                 ("OS", f"{platform.system()} {platform.release()}", platform.platform()),
-                ("Device", str(compute_device), "mps / cuda / cpu"),
+                ("Backend", "NumPy", "no PyTorch — manual BPTT"),
                 ("Data", str(DATA_PATH), "plain text character stream"),
                 ("Chars", str(len(ids)), "length of text file"),
                 ("Vocab", str(vocab.size), "unique characters"),
                 ("Seq length", str(SEQ_LEN), "input window size"),
-                ("Train batches", str(len(train_loader)), "shuffled mini-batches"),
-                ("Test batches", str(len(test_loader)), "held-out windows"),
+                ("Train batches", str(len(train_batches)), "shuffled mini-batches"),
+                ("Test batches", str(len(test_batches)), "held-out windows"),
                 ("Epochs", str(EPOCHS), "full passes over train set"),
                 ("Batch size", str(BATCH_SIZE), "windows per step"),
-                ("Optimizer", "Adam", f"lr={LR}"),
-                ("Loss", "CrossEntropy", "next-char logits"),
+                ("Optimizer", "Adam", f"lr={LR} (NumPy)"),
+                ("Loss", "softmax CE", "next-char (last timestep)"),
                 ("Log file", str(log_path), "console + file"),
             ],
             log=logger,
@@ -79,10 +71,10 @@ def train() -> None:
             "Model architecture",
             [
                 ("Input", f"(B, {SEQ_LEN})", "character ids"),
-                ("Embed", f"E={EMBED_SIZE}", "nn.Embedding"),
-                ("RNN", f"H={HIDDEN_SIZE}, L={NUM_LAYERS}", "nn.RNN batch_first"),
-                ("Output", f"Linear(H→{vocab.size})", "next-char logits"),
-                ("Parameters", f"{num_parameters:,}", "trainable weights"),
+                ("Embed", f"E={EMBED_SIZE}", "table E[V, E]"),
+                ("RNN", f"H={HIDDEN_SIZE}", "h=tanh(xW_xh + hW_hh + b)"),
+                ("Output", f"Linear(H→{vocab.size})", "logits = h W_hy + b"),
+                ("Parameters", f"{model.num_parameters:,}", "trainable weights"),
             ],
             log=logger,
         )
@@ -92,23 +84,20 @@ def train() -> None:
         last_loss = 0.0
         last_acc = 0.0
         for epoch in range(1, EPOCHS + 1):
-            model.train()
             epoch_loss = 0.0
-            epoch_correct = 0
+            epoch_correct = 0.0
             epoch_count = 0
-            batch_x: Tensor
-            batch_y: Tensor
-            for batch_x, batch_y in train_loader:
-                batch_x = batch_x.to(compute_device)
-                batch_y = batch_y.to(compute_device)
-                logits, _ = model(batch_x)
-                loss = loss_function(logits, batch_y)
-                optimizer.zero_grad()
-                loss.backward()
-                optimizer.step()
-                epoch_loss += float(loss.item()) * batch_y.size(0)
-                epoch_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
-                epoch_count += batch_y.size(0)
+
+            for batch_x, batch_y in train_batches:
+                logits, cache = model.forward(batch_x)
+                loss, acc, d_logits = model.loss_and_acc(logits, batch_y)
+                grads = model.backward(cache, d_logits)
+                optimizer.step(model, grads)
+
+                n = batch_y.shape[0]
+                epoch_loss += loss * n
+                epoch_correct += acc * n
+                epoch_count += n
 
             last_loss = epoch_loss / max(epoch_count, 1)
             last_acc = epoch_correct / max(epoch_count, 1)
@@ -120,23 +109,22 @@ def train() -> None:
                     f"eta {eta(elapsed_s, epoch, EPOCHS)}"
                 )
 
-        test_loss, test_acc = evaluate(
-            model, loss_function, test_loader, compute_device, logger
-        )
+        test_loss, test_acc = evaluate(model, test_batches, logger)
 
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "model": model.cpu().state_dict(),
-                "vocab_size": vocab.size,
-                "embed_size": EMBED_SIZE,
-                "hidden_size": HIDDEN_SIZE,
-                "num_layers": NUM_LAYERS,
-                "seq_len": SEQ_LEN,
-                "stoi": vocab.stoi,
-                "itos": vocab.itos,
-            },
+        # Store vocab as parallel arrays (npz-friendly).
+        chars = np.array(
+            [vocab.itos[i] for i in range(vocab.size)],
+            dtype=object,
+        )
+        np.savez(
             CKPT_PATH,
+            **model.state_dict(),
+            vocab_size=np.int64(vocab.size),
+            embed_size=np.int64(EMBED_SIZE),
+            hidden_size=np.int64(HIDDEN_SIZE),
+            seq_len=np.int64(SEQ_LEN),
+            chars=chars,
         )
 
         elapsed_s = time.perf_counter() - train_start

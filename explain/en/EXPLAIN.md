@@ -1,8 +1,8 @@
 # Simple RNN — full step-by-step explanation
 
-This document walks through **exactly** what this repo does: sine CSV → sliding windows → vanilla `nn.RNN` → next-step MSE → autoregressive forecast.
+This document walks through **exactly** what this repo does: text file → character ids → sliding windows → **NumPy CharRNN** (manual forward + BPTT) → next-character prediction → autoregressive generation.
 
-It is a **tiny sequence model**. It is **not** an LSTM, GRU, or Transformer.
+It is a **tiny sequence model from scratch**. No PyTorch. It is **not** an LSTM, GRU, or Transformer.
 
 [မြန်မာမူ](../mm/EXPLAIN.md) · [中文版](../cn/EXPLAIN.md)
 
@@ -14,101 +14,87 @@ It is a **tiny sequence model**. It is **not** an LSTM, GRU, or Transformer.
 
 | Piece | Role |
 |-------|------|
-| **Window** | Last `SEQ_LEN=20` values |
-| **RNN** | Reads the window one step at a time; keeps a **hidden state** |
-| **Linear head** | Maps final hidden vector → one next value |
-| **Train** | MSE between prediction and true next sample |
-| **Predict** | Feed prediction back in (autoregressive rollout) |
+| **Text** | `dataset/text/sample.txt` as a character stream |
+| **Vocab** | Unique characters → integer ids |
+| **Window** | Last `SEQ_LEN=20` character ids |
+| **Embed** | Lookup table `E[id]` → vector |
+| **RNN** | Updates hidden state `h` each step (`tanh`) |
+| **Head** | Final `h` → logits over vocab |
+| **Train** | Softmax cross-entropy + **manual BPTT** + NumPy Adam |
+| **Predict** | Greedy next char, feed back into the window |
 
 ```text
-dataset/sine/sine_wave.csv
+dataset/text/sample.txt
         │
-        ▼  sliding windows  (src/dataset.py)
-  x: [B, 20, 1]   y: [B, 1]
+        ▼  char vocab + windows  (src/dataset.py)
+  x: [B, 20] ids    y: [B] next-id
         │
-        ▼  SimpleRNN  (src/model.py)
-  nn.RNN → last timestep → Linear(H→1)
+        ▼  CharRNN  (src/model.py)  — NumPy only
+  E[ids] → h_t = tanh(...) → logits = h W_hy + b
         │
         ▼  train  (src/train.py)
-  MSE + Adam → output/model.pt
+  CE + BPTT + Adam → output/model.npz
         │
         ▼  predict  (src/predict.py)
-  seed window → roll out N future steps → forecast.png
+  seed → roll out N chars → forecast.txt
 ```
 
-**Intuition:** an MLP sees one fixed vector. An RNN sees a **sequence** and updates memory (`h`) after each step, so order matters.
+**Intuition:** an MLP sees one fixed vector. An RNN sees a **sequence** and rewrites a sticky note (`h`) after each character, so order matters.
+
+**Why no PyTorch?** So every piece is visible: embedding table, RNN math, softmax CE, BPTT, Adam — all in plain NumPy.
 
 ---
 
 ## 1. Why an RNN here?
 
-A sine wave is a **time series**: the next value depends on recent history, not on a single unrelated number.
+Text is a **sequence**: the next character depends on recent history (`"th"` → often `"e"`).
 
-| Approach | What it sees | Fit for sine next-step? |
-|----------|--------------|-------------------------|
-| One scalar → Linear | only `x_t` | weak (no phase/history) |
-| Flattened window → MLP | 20 numbers as a bag | works, but no explicit time order |
+| Approach | What it sees | Fit for next-char? |
+|----------|--------------|--------------------|
+| Bag of chars → MLP | ids with no order | weak |
+| Flattened window → MLP | 20 ids as a bag | works, but no shared time step |
 | **RNN over window** | 20 steps + hidden state | natural for sequences |
 
-We use a **vanilla RNN** on purpose: few parts, easy to read in `src/model.py`.
+We use a **vanilla tanh RNN** on purpose: few matrices, readable BPTT in `src/model.py`.
 
 ---
 
-## 2. The data: sine CSV + sliding windows
+## 2. The data: text → ids → windows
 
-File: `dataset/sine/sine_wave.csv` (built by `make data` / `make train`).
+File: `dataset/text/sample.txt` (UTF-8 plain text).
 
-```text
-index,value
-0,0.0
-1,0.09983341664
-2,0.19866933079
-...
-```
-
-500 samples of `sin(i * 0.1)`.
-
-### Sliding window
-
-`src/dataset.py` → `make_windows`:
+1. Build vocab = sorted unique characters → `stoi` / `itos`
+2. Encode whole file to a 1D id array
+3. Sliding windows:
 
 ```text
-series:  v0  v1  v2  ...  v19  v20  v21  ...
-          └────── window ──────┘   ▲
-                                   │
-                              target (next value)
+ids:  c0  c1  c2  ...  c19  c20  c21  ...
+       └────── window ──────┘   ▲
+                                │
+                           target (next char id)
 ```
 
-- Input `x[i] = series[i : i+20]` → shape `(20,)` then unsqueezed to `(20, 1)`
-- Target `y[i] = series[i+20]` → shape `(1,)`
-- Number of examples = `500 - 20 = 480`
-- Split: **80% train / 20% test** (contiguous)
-
-Batched shapes in the loaders:
-
-```text
-x: (batch, 20, 1)
-y: (batch, 1)
-```
-
-`batch_first=True` in `nn.RNN` matches this layout.
+- Input `x[i] = ids[i : i+20]` → shape `(20,)`
+- Target `y[i] = ids[i+20]` → scalar id
+- Split: **80% train / 20% test**
+- Batches: NumPy `BatchIter` (no `DataLoader`)
 
 ---
 
 ## 3. What is a hidden state?
 
-At each time step `t`, a vanilla RNN does roughly:
+At each time step `t`:
 
 ```text
-h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
+h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
 ```
 
 | Symbol | Meaning |
 |--------|---------|
-| `x_t` | input at step `t` (here: 1 number) |
+| `emb_t` | embedding of character at step `t` (`E[id]`) |
 | `h_{t-1}` | memory from the previous step |
 | `h_t` | updated memory |
-| `W_ih`, `W_hh` | learnable weights (input→hidden, hidden→hidden) |
+| `W_xh`, `W_hh` | learnable matrices |
 
 ![Hidden state unroll](assets/01-hidden-state.png)
 
@@ -116,160 +102,132 @@ h_t = tanh( W_ih · x_t + W_hh · h_{t-1} + b )
 h_0 = 0
   │
   ▼
-x_0 → RNN cell → h_1 → out_0
+id_0 → E → emb_0 → RNN cell → h_1
   │
   ▼
-x_1 → RNN cell → h_2 → out_1
+id_1 → E → emb_1 → RNN cell → h_2
   │
   ▼
  ...
   │
   ▼
-x_19 → RNN cell → h_20 → out_19   ← we use this last output
+id_19 → E → emb_19 → RNN cell → h_20  ← used for logits
 ```
 
-The recurrence is the loop **hidden → next step**. Unrolled in time, it looks like a deep chain of the **same** weights.
+Same weights are **reused** at every step (that is the recurrence).
 
 ---
 
 ## 4. Architecture in this repo
 
-`SimpleRNN` in `src/model.py` (defaults from `src/config.py`):
+`CharRNN` in `src/model.py`:
 
 ```text
-x  [B, 20, 1]
+ids  [B, 20]
  │
- ▼  nn.RNN(input_size=1, hidden_size=32, num_layers=1, batch_first=True)
-out [B, 20, 32]    h_n [1, B, 32]
+ ▼  Embedding table E[V, E]
+emb  [B, 20, 32]
  │
- ▼  out[:, -1, :]     # last timestep only
-last [B, 32]
+ ▼  for t in 0..19:
+ │     h = tanh(emb_t @ W_xh + h @ W_hh + b_h)
  │
- ▼  Linear(32 → 1)
-y_hat [B, 1]
+ ▼  logits = h @ W_hy + b_y     [B, V]
 ```
 
 ![Architecture](assets/02-architecture.png)
 
-### Parameter count (≈ 1,153)
+Defaults (`src/config.py`): `SEQ_LEN=20`, `EMBED_SIZE=32`, `HIDDEN_SIZE=64`.
 
-| Block | Math | Count |
-|-------|------|------:|
-| RNN input→hidden | `1×32` weights + `32` bias | 64 |
-| RNN hidden→hidden | `32×32` weights + `32` bias | 1,056 |
-| Linear head | `32×1` weights + `1` bias | 33 |
-| **Total** | | **1,153** |
+### Parameters (example ~10k for V≈44)
 
-PyTorch’s `nn.RNN` packs the two linear maps + biases inside the cell. We only add the final `fc` head.
+| Block | Shape |
+|-------|-------|
+| `E` | `[V, 32]` |
+| `W_xh` | `[32, 64]` |
+| `W_hh` | `[64, 64]` |
+| `b_h` | `[64]` |
+| `W_hy` | `[64, V]` |
+| `b_y` | `[V]` |
 
-### Why take the last timestep?
+### Why only the last timestep for the loss?
 
-For **next-step prediction**, the last hidden vector has already “seen” the whole window. Earlier `out[:, t, :]` values are intermediate summaries; we discard them for the loss.
-
----
-
-## 5. One forward pass (shapes)
-
-```text
-batch_x:     (32, 20, 1)     # BATCH_SIZE=32, SEQ_LEN=20
-     │
-     ▼  self.rnn(x)
-out:         (32, 20, 32)
-h_n:         (1, 32, 32)     # (num_layers, batch, hidden)
-     │
-     ▼  out[:, -1, :]
-last:        (32, 32)
-     │
-     ▼  self.fc(last)
-prediction:  (32, 1)
-```
-
-Code path (`src/model.py`):
-
-```text
-out, h_n = self.rnn(x, h)
-last = out[:, -1, :]
-prediction = self.fc(last)
-return prediction, h_n
-```
+Same idea as “next token” training: after reading the whole window, predict **one** next character. BPTT still flows back through all 20 steps so earlier characters can help.
 
 ---
 
-## 6. Training loop
+## 5. Loss and accuracy
 
-`src/train.py` — same family of ideas as the 3-neuron project, but **mini-batched** over windows.
+Softmax cross-entropy on logits vs true next id (`model.loss_and_acc`):
+
+```text
+probs = softmax(logits)
+loss  = -mean(log probs[row, target])
+acc   = mean(argmax(probs) == target)
+```
+
+`d_logits` for backprop: `probs - one_hot(target)` (averaged over batch).
+
+---
+
+## 6. Manual BPTT (the important part)
+
+PyTorch would do `loss.backward()`. Here `model.backward(cache, d_logits)` does it by hand:
+
+1. Gradients into `W_hy`, `b_y` from `d_logits`
+2. `d_h` into the final hidden state
+3. For `t = T-1 … 0`:
+   - through `tanh`: `d_pre = d_h * (1 - h²)`
+   - into `W_xh`, `W_hh`, `b_h`, embedding rows
+   - `d_h ←` previous step
+4. NumPy Adam (`src/optim.py`) updates all six parameter arrays
+
+That loop **through time** is Backpropagation Through Time (BPTT).
+
+---
+
+## 7. Training loop
+
+`src/train.py`:
 
 ```text
 for each epoch:
   for each batch (x, y):
-    pred, _ = model(x)
-    loss = MSE(pred, y)
-    loss.backward()
-    optimizer.step()   # Adam, lr=0.01
+    logits, cache = model.forward(x)
+    loss, acc, d_logits = model.loss_and_acc(logits, y)
+    grads = model.backward(cache, d_logits)
+    optimizer.step(model, grads)   # NumPy Adam
 ```
 
-| Hyperparameter | Default | Where |
-|----------------|--------:|-------|
-| `EPOCHS` | 100 | `config.py` |
-| `BATCH_SIZE` | 32 | `config.py` |
-| `LR` | 0.01 | `config.py` |
-| `SEQ_LEN` | 20 | `config.py` |
-| `HIDDEN_SIZE` | 32 | `config.py` |
-| Loss | MSE | next-step regression |
-| Optimizer | Adam | |
+Saves `output/model.npz` (weights + `chars` vocab array) and `output/train.log`.
 
-After training:
-
-| Artifact | Meaning |
-|----------|---------|
-| `output/model.pt` | weights + `hidden_size` / `num_layers` / `seq_len` |
-| `output/train.log` | mirrored console log |
-| `output/prediction.png` | test actual vs predicted (one-step) |
-
-Checkpoint keys (`RnnCheckpoint` in `src/predict.py`):
-
-```text
-model, hidden_size, num_layers, seq_len
+```bash
+make train
 ```
 
 ---
 
-## 7. Evaluation (one-step)
+## 8. Predict: autoregressive characters
 
-`src/evaluate.py` runs the held-out windows **without** feeding predictions back:
-
-```text
-for each test window:
-  pred = model(window)          # one next value
-  compare to true series[t+20]
-```
-
-That measures **teacher-forced / one-step** accuracy (MSE). It is easier than long rollouts because each input window is still real data.
-
----
-
-## 8. Predict: autoregressive forecast
-
-`src/predict.py` starts from the **last 20 points** of the CSV, then loops:
+`src/predict.py`:
 
 ```text
-window = series[-20:]
+window = last 20 chars (or --seed)
 for step in 1 .. STEPS:
-  y_hat = model(window)           # shape → one float
-  append y_hat to forecast
-  window = window[1:] + [y_hat]   # slide: drop oldest, add prediction
+  next_id = argmax(model(window))
+  append char
+  window = window[1:] + [next_id]
 ```
 
 ![Autoregressive forecast](assets/03-forecast.png)
 
-This is **autoregressive**: errors can compound over many steps. One-step test MSE can look excellent while a long forecast slowly drifts — that is expected for a tiny vanilla RNN.
-
-Writes `output/forecast.png`.
+Writes `output/forecast.txt`.
 
 ```bash
-make predict
 make predict STEPS=200
+make predict STEPS=200 SEED="To be or not to be"
 ```
+
+Errors can compound over long rollouts — expected for a tiny vanilla RNN.
 
 ---
 
@@ -277,69 +235,76 @@ make predict STEPS=200
 
 | Term | In this repo |
 |------|----------------|
-| **Sequence** | Ordered sine samples |
-| **Window / seq_len** | 20 past values fed as one example |
-| **Hidden state `h`** | RNN memory vector (size 32) |
-| **Timestep** | One position inside the window |
-| **Recurrence** | Same RNN cell reused across timesteps |
-| **One-step prediction** | Predict `t+1` from a real window |
-| **Autoregressive** | Predict, then feed prediction back in |
-| **Parameter** | RNN weights/biases + linear head (~1,153) |
-| **Hyperparameter** | `SEQ_LEN`, `HIDDEN_SIZE`, `LR`, `EPOCHS`, … |
-| **MSE** | Mean squared error on next value |
-| **Epoch** | One full pass over train windows |
-| **Batch** | Several windows updated together |
+| **Character / token** | One Unicode char from the text file |
+| **Vocab** | Unique chars ↔ integer ids |
+| **Embedding** | Row of table `E` |
+| **Hidden state `h`** | RNN memory vector (size 64) |
+| **BPTT** | Backprop through the 20-step window |
+| **Autoregressive** | Feed predicted char back in |
+| **Parameter** | `E`, `W_xh`, `W_hh`, `b_h`, `W_hy`, `b_y` |
+| **Checkpoint** | `output/model.npz` |
 
 ---
 
-## 10. Vanilla RNN vs LSTM / GRU / Transformer
+## 10. NumPy vs PyTorch (same idea)
+
+| Piece | Here (NumPy) | Typical PyTorch |
+|-------|--------------|-----------------|
+| Embed | `E[ids]` | `nn.Embedding` |
+| RNN step | hand-written `tanh(...)` | `nn.RNN` |
+| Gradients | `backward` BPTT | `loss.backward()` |
+| Update | `src/optim.py` Adam | `torch.optim.Adam` |
+| Save | `np.savez` → `.npz` | `torch.save` → `.pt` |
+
+---
+
+## 11. Vanilla RNN vs LSTM / GRU / Transformer
 
 | Model | Memory idea | Typical use |
 |-------|-------------|-------------|
 | **Vanilla RNN** (this repo) | single `h`, tanh | short sequences, teaching |
-| **LSTM / GRU** | gated memory | longer sequences, older NLP |
-| **Transformer** | attention over all positions | modern NLP / LLMs |
-
-Vanilla RNNs can suffer **vanishing gradients** on long dependencies. Our window is only length 20 and the signal is a smooth sine, so a plain RNN is enough.
+| **LSTM / GRU** | gated memory | longer sequences |
+| **Transformer** | attention over positions | modern NLP / LLMs |
 
 ---
 
-## 11. Mental picture
+## 12. Mental picture
 
-Think of reading the sine wave **left to right** with a sticky note (`h`):
+Read the text **left to right** with a sticky note (`h`):
 
-1. See `x_0` → jot a summary on the note  
-2. See `x_1` → rewrite the note using old note + new value  
-3. … repeat through `x_19`  
-4. Read the final note → guess the next height on the wave  
+1. See char → look up embedding → rewrite the note  
+2. Repeat for 20 chars  
+3. Read the note → pick the most likely next character  
+4. At generate time: append that char and slide the window  
 
-Training nudges the “how to rewrite the note” rules (weights) so the guess matches the true next sample.
+Training adjusts the rewrite rules (weights) so the guess matches the true next character.
 
 ---
 
-## 12. File map
+## 13. File map
 
 | Path | Role |
 |------|------|
-| `src/config.py` | paths, `SEQ_LEN`, sizes, device |
-| `src/dataset.py` | CSV → windows → DataLoaders |
-| `src/model.py` | `SimpleRNN` |
-| `src/train.py` | train + checkpoint |
-| `src/evaluate.py` | test MSE + `prediction.png` |
-| `src/predict.py` | multi-step forecast |
-| `src/logger.py` | console + `train.log` |
-| `src/main.py` | `train` / `predict` CLI |
-| `dataset/sine/sine_wave.csv` | synthetic series |
-| `output/` | `model.pt`, logs, plots |
+| `src/config.py` | paths, sizes, LR |
+| `src/dataset.py` | text → vocab → windows → batches |
+| `src/model.py` | `CharRNN` forward + BPTT |
+| `src/optim.py` | NumPy Adam |
+| `src/train.py` | train loop → `model.npz` |
+| `src/evaluate.py` | test loss / accuracy |
+| `src/predict.py` | generate characters |
+| `src/main.py` | CLI |
+| `dataset/text/sample.txt` | corpus |
+| `output/` | checkpoint, log, forecast |
 
 ---
 
-## 13. Commands
+## 14. Commands
 
 ```bash
-make train                 # data (if needed) + train
-make predict STEPS=100     # forecast
-make clean                 # wipe output/
+make train
+make predict STEPS=100
+make predict STEPS=200 SEED="To be or not to be"
+make clean
 ```
 
 ---

@@ -1,37 +1,29 @@
-"""Held-out next-character loss and accuracy."""
+"""Held-out next-character loss and accuracy (NumPy)."""
 
 from __future__ import annotations
 
-import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader
-
+from dataset import BatchIter
 from logger import TrainLogger
 from model import CharRNN
 
 
-@torch.no_grad()
 def evaluate(
     model: CharRNN,
-    loss_function: nn.CrossEntropyLoss,
-    test_loader: DataLoader,
-    compute_device: torch.device,
+    test_batches: BatchIter,
     logger: TrainLogger,
 ) -> tuple[float, float]:
-    """Return ``(test_loss, test_accuracy)`` for next-character prediction."""
-    model.eval()
+    """Return ``(test_loss, test_accuracy)``."""
     total_loss = 0.0
-    total_correct = 0
+    total_correct = 0.0
     total_count = 0
 
-    for batch_x, batch_y in test_loader:
-        batch_x = batch_x.to(compute_device)
-        batch_y = batch_y.to(compute_device)
-        logits, _ = model(batch_x)
-        loss = loss_function(logits, batch_y)
-        total_loss += float(loss.item()) * batch_y.size(0)
-        total_correct += int((logits.argmax(dim=1) == batch_y).sum().item())
-        total_count += batch_y.size(0)
+    for batch_x, batch_y in test_batches:
+        logits, _ = model.forward(batch_x)
+        loss, acc, _ = model.loss_and_acc(logits, batch_y)
+        n = batch_y.shape[0]
+        total_loss += loss * n
+        total_correct += acc * n
+        total_count += n
 
     test_loss = total_loss / max(total_count, 1)
     test_acc = total_correct / max(total_count, 1)
