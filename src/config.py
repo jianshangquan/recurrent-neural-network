@@ -3,42 +3,28 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 import torch
 
 ROOT: Final[Path] = Path(__file__).resolve().parents[1]
-SINE_PATH: Final[Path] = ROOT / "dataset" / "sine" / "sine_wave.csv"
-TEXT_PATH: Final[Path] = ROOT / "dataset" / "text" / "sample.txt"
+DATA_PATH: Final[Path] = ROOT / "dataset" / "text" / "sample.txt"
 OUTPUT_DIR: Final[Path] = ROOT / "output"
+CKPT_PATH: Final[Path] = OUTPUT_DIR / "model.pt"
 
-# Default task. Override with CLI: ``train --task text``.
-TaskName = Literal["sine", "text"]
-DEFAULT_TASK: Final[TaskName] = "sine"
-
-# Sequence: look at SEQ_LEN past tokens/values → predict the next one.
+# Sequence: look at SEQ_LEN past characters → predict the next one.
 SEQ_LEN: Final[int] = 20
 HIDDEN_SIZE: Final[int] = 64
 NUM_LAYERS: Final[int] = 1
-EMBED_SIZE: Final[int] = 32  # text only: character embedding dim
+EMBED_SIZE: Final[int] = 32
 
 EPOCHS: Final[int] = 100
 BATCH_SIZE: Final[int] = 32
 LR: Final[float] = 0.01
 LOG_EVERY: Final[int] = 10
 
-# How many future steps to roll out when predicting.
+# How many future characters to generate when predicting.
 PREDICT_STEPS: Final[int] = 100
-
-
-def ckpt_path(task: TaskName) -> Path:
-    """Return ``output/model_sine.pt`` or ``output/model_text.pt``."""
-    return OUTPUT_DIR / f"model_{task}.pt"
-
-
-def data_path(task: TaskName) -> Path:
-    """Return the dataset file for ``task``."""
-    return SINE_PATH if task == "sine" else TEXT_PATH
 
 
 def device() -> torch.device:

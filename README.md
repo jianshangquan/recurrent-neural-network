@@ -1,18 +1,10 @@
 # Simple RNN (PyTorch)
 
-Vanilla recurrent network with **two tasks**:
-
-| Task | Data | Goal | Loss |
-|------|------|------|------|
-| `sine` | `dataset/sine/sine_wave.csv` | next float value | MSE |
-| `text` | `dataset/text/sample.txt` | next character | CrossEntropy |
+Vanilla character-level RNN: predict the **next character** from a short window.
 
 ```text
-sine:  window of floats  →  nn.RNN  →  Linear(H→1)       →  next value
-text:  window of char ids →  Embed → nn.RNN → Linear(H→V) →  next char
+window of char ids  →  Embedding  →  nn.RNN  →  Linear(H→V)  →  next char
 ```
-
-You **cannot** feed text into the sine model as-is: numbers are continuous regression; characters are discrete classes (need embedding + vocab + CrossEntropy).
 
 ## Setup
 
@@ -25,27 +17,25 @@ pip install -r requirements.txt
 ## Train
 
 ```bash
-make train                 # default: sine
-make train TASK=text       # character-level text
-# or: python3 src/main.py train --task text
+make train
+# or: python3 src/main.py train
 ```
 
-Writes:
+Uses `dataset/text/sample.txt`. Writes:
 
-- `output/model_sine.pt` or `output/model_text.pt`
-- `output/train_sine.log` / `output/train_text.log`
-- `output/prediction_sine.png` (sine only)
+- `output/model.pt` — weights + vocab
+- `output/train.log` — console-mirrored training log
 
 ## Predict
 
 ```bash
-make predict TASK=sine STEPS=100
-make predict TASK=text STEPS=200
-make predict TASK=text STEPS=200 SEED="To be or not to be"
+make predict
+make predict STEPS=200
+make predict STEPS=200 SEED="To be or not to be"
+# or: python3 src/main.py predict --steps 200 --seed "To be or not to be"
 ```
 
-- sine → `output/forecast_sine.png`
-- text → `output/forecast_text.txt`
+Writes `output/forecast.txt`.
 
 ## Custom text
 
@@ -53,8 +43,8 @@ Replace or edit `dataset/text/sample.txt` (any UTF-8 plain text), then:
 
 ```bash
 make clean
-make train TASK=text
-make predict TASK=text STEPS=300
+make train
+make predict STEPS=300
 ```
 
 ## Clean
@@ -75,12 +65,12 @@ Removes `output/`. Does not touch `dataset/` or source.
 
 | Path | Description |
 |------|-------------|
-| `src/model.py` | `SimpleRNN` (sine) + `CharRNN` (text) |
-| `src/dataset.py` | CSV windows + char vocab / windows |
-| `src/train.py` | Train loop per task |
-| `src/evaluate.py` | MSE (sine) / accuracy (text) |
-| `src/predict.py` | Forecast / generate |
-| `src/config.py` | Paths, sizes, `TASK` helpers |
-| `dataset/sine/sine_wave.csv` | Numeric series |
+| `src/model.py` | `CharRNN` — Embed + `nn.RNN` + linear head |
+| `src/dataset.py` | Text → char vocab + sliding windows |
+| `src/train.py` | Train loop, checkpoint |
+| `src/evaluate.py` | Held-out loss + accuracy |
+| `src/predict.py` | Character generation |
+| `src/config.py` | Paths, seq len, epochs, LR, device |
+| `src/main.py` | CLI (`train` / `predict`) |
 | `dataset/text/sample.txt` | Character corpus |
-| `output/` | Checkpoints, logs, plots |
+| `output/` | Checkpoint, log, forecast |

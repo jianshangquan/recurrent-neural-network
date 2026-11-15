@@ -1,4 +1,4 @@
-"""Vanilla RNN heads: next scalar (sine) or next character (text)."""
+"""Vanilla CharRNN: character ids → next-character logits."""
 
 from __future__ import annotations
 
@@ -13,55 +13,8 @@ HiddenState: TypeAlias = Annotated[
 ]
 
 
-class SimpleRNN(nn.Module):
-    """Scalar sequence → next scalar (sine regression).
-
-        x  [B, T, 1]
-          │
-          ▼  nn.RNN(input_size=1, hidden_size, num_layers)
-        out [B, T, H]
-          │
-          ▼  out[:, -1, :] → Linear(H → 1)
-        y_hat [B, 1]
-    """
-
-    rnn: nn.RNN
-    fc: nn.Linear
-    hidden_size: int
-    num_layers: int
-
-    def __init__(
-        self,
-        input_size: int = 1,
-        hidden_size: int = 64,
-        num_layers: int = 1,
-        output_size: int = 1,
-    ) -> None:
-        super().__init__()
-        self.hidden_size = hidden_size
-        self.num_layers = num_layers
-        self.rnn = nn.RNN(
-            input_size=input_size,
-            hidden_size=hidden_size,
-            num_layers=num_layers,
-            batch_first=True,
-        )
-        self.fc = nn.Linear(hidden_size, output_size)
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        h: HiddenState | None = None,
-    ) -> tuple[torch.Tensor, HiddenState]:
-        out: torch.Tensor
-        h_n: HiddenState
-        out, h_n = self.rnn(x, h)
-        prediction = self.fc(out[:, -1, :])
-        return prediction, h_n
-
-
 class CharRNN(nn.Module):
-    """Character ids → next-character logits (text).
+    """Character ids → next-character logits.
 
         ids  [B, T]  long
           │
