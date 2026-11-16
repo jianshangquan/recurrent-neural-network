@@ -6,24 +6,24 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from model import CharRNN, Grads
+from model import CharRNN, ParameterGradients
 
 
 @dataclass
-class AdamState:
-    m: np.ndarray
-    v: np.ndarray
+class AdamMomentState:
+    first_moment: np.ndarray
+    second_moment: np.ndarray
 
 
 class Adam:
     """Adam over the six CharRNN weight arrays."""
 
-    lr: float
+    learning_rate: float
     beta1: float
     beta2: float
-    eps: float
-    t: int
-    states: dict[str, AdamState]
+    epsilon: float
+    step_count: int
+    moment_states: dict[str, AdamMomentState]
 
     def __init__(
         self,
@@ -33,30 +33,63 @@ class Adam:
         beta2: float = 0.999,
         eps: float = 1e-8,
     ) -> None:
-        self.lr = lr
+        self.learning_rate = lr
         self.beta1 = beta1
         self.beta2 = beta2
-        self.eps = eps
-        self.t = 0
-        self.states = {
-            name: AdamState(m=np.zeros_like(value), v=np.zeros_like(value))
+        self.epsilon = eps
+        self.step_count = 0
+        self.moment_states = {
+            name: AdamMomentState(
+                first_moment=np.zeros_like(value),
+                second_moment=np.zeros_like(value),
+            )
             for name, value in model.state_dict().items()
         }
 
-    def step(self, model: CharRNN, grads: Grads) -> None:
-        self.t += 1
-        pairs = [
-            ("E", model.E, grads.E),
-            ("W_xh", model.W_xh, grads.W_xh),
-            ("W_hh", model.W_hh, grads.W_hh),
-            ("b_h", model.b_h, grads.b_h),
-            ("W_hy", model.W_hy, grads.W_hy),
-            ("b_y", model.b_y, grads.b_y),
+    def step(self, model: CharRNN, gradients: ParameterGradients) -> None:
+        self.step_count += 1
+        parameter_gradient_pairs = [
+            (
+                "embedding_weights",
+                model.embedding_weights,
+                gradients.embedding_weights,
+            ),
+            (
+                "input_to_hidden_weights",
+                model.input_to_hidden_weights,
+                gradients.input_to_hidden_weights,
+            ),
+            (
+                "hidden_to_hidden_weights",
+                model.hidden_to_hidden_weights,
+                gradients.hidden_to_hidden_weights,
+            ),
+            ("hidden_bias", model.hidden_bias, gradients.hidden_bias),
+            (
+                "hidden_to_output_weights",
+                model.hidden_to_output_weights,
+                gradients.hidden_to_output_weights,
+            ),
+            ("output_bias", model.output_bias, gradients.output_bias),
         ]
-        for name, param, grad in pairs:
-            state = self.states[name]
-            state.m = self.beta1 * state.m + (1.0 - self.beta1) * grad
-            state.v = self.beta2 * state.v + (1.0 - self.beta2) * (grad * grad)
-            m_hat = state.m / (1.0 - self.beta1**self.t)
-            v_hat = state.v / (1.0 - self.beta2**self.t)
-            param -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+        for name, parameter, gradient in parameter_gradient_pairs:
+            moment_state = self.moment_states[name]
+            moment_state.first_moment = (
+                self.beta1 * moment_state.first_moment
+                + (1.0 - self.beta1) * gradient
+            )
+            moment_state.second_moment = (
+                self.beta2 * moment_state.second_moment
+                + (1.0 - self.beta2) * (gradient * gradient)
+            )
+            first_moment_corrected = moment_state.first_moment / (
+                1.0 - self.beta1**self.step_count
+            )
+            second_moment_corrected = moment_state.second_moment / (
+                1.0 - self.beta2**self.step_count
+            )
+            parameter -= (
+                self.learning_rate
+                * first_moment_corrected
+                / (np.sqrt(second_moment_corrected) + self.epsilon)
+            )

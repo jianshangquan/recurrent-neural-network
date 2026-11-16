@@ -72,8 +72,8 @@ def train() -> None:
             [
                 ("Input", f"(B, {SEQ_LEN})", "character ids"),
                 ("Embed", f"E={EMBED_SIZE}", "table E[V, E]"),
-                ("RNN", f"H={HIDDEN_SIZE}", "h=tanh(xW_xh + hW_hh + b)"),
-                ("Output", f"Linear(H→{vocab.size})", "logits = h W_hy + b"),
+                ("RNN", f"H={HIDDEN_SIZE}", "hidden=tanh(x@Wih + h@Whh + b)"),
+                ("Output", f"Linear(H→{vocab.size})", "logits = hidden @ Who + b"),
                 ("Parameters", f"{model.num_parameters:,}", "trainable weights"),
             ],
             log=logger,
@@ -90,9 +90,9 @@ def train() -> None:
 
             for batch_x, batch_y in train_batches:
                 logits, cache = model.forward(batch_x)
-                loss, acc, d_logits = model.loss_and_acc(logits, batch_y)
-                grads = model.backward(cache, d_logits)
-                optimizer.step(model, grads)
+                loss, acc, logit_gradients = model.loss_and_acc(logits, batch_y)
+                gradients = model.backward(cache, logit_gradients)
+                optimizer.step(model, gradients)
 
                 n = batch_y.shape[0]
                 epoch_loss += loss * n

@@ -18,9 +18,9 @@
 | **Text** | `dataset/text/sample.txt` ကို character စီးကြောင်းအဖြစ် |
 | **Vocab** | ထူးခြားစာလုံးများ → ကိန်းပြည့် id |
 | **Window** | နောက်ဆုံး `SEQ_LEN=20` character id |
-| **Embed** | ဇယား `E[id]` → vector |
-| **RNN** | အဆင့်တိုင်း `tanh` ဖြင့် hidden state `h` အပ်ဒိတ် |
-| **Head** | နောက်ဆုံး `h` → vocab logits |
+| **Embed** | ဇယား `embedding_weights[id]` → vector |
+| **RNN** | အဆင့်တိုင်း `tanh` ဖြင့် `hidden_state` အပ်ဒိတ် |
+| **Head** | နောက်ဆုံး `hidden_state` → vocab logits |
 | **Train** | Softmax CE + **လက်ရေး BPTT** + NumPy Adam |
 | **Predict** | နောက်စာလုံးကို greedy ယူပြီး window ထဲ ပြန်ထည့် |
 
@@ -31,7 +31,7 @@ dataset/text/sample.txt
   x: [B, 20] ids    y: [B] next-id
         │
         ▼  CharRNN  (src/model.py)  — NumPy သာ
-  E[ids] → h_t = tanh(...) → logits = h W_hy + b
+  embedding_weights[character_ids] → hidden_t = tanh(...) → logits = hidden @ hidden_to_output_weights + output_bias
         │
         ▼  train  (src/train.py)
   CE + BPTT + Adam → output/model.npz
@@ -88,32 +88,33 @@ ids:  c0  c1  c2  ...  c19  c20  c21  ...
 အချိန်ဆင့် `t` တိုင်း:
 
 ```text
-h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
+hidden_t = tanh( embedding_at_t @ input_to_hidden_weights + hidden_{t-1} @ hidden_to_hidden_weights + hidden_bias )
 ```
 
 | သင်္ကေတ | အဓိပ္ပာယ် |
 |---------|-----------|
-| `emb_t` | ဆင့် `t` ၏ character embedding (`E[id]`) |
-| `h_{t-1}` | အရင်ဆင့်မှ မှတ်ဉာဏ် |
-| `h_t` | အပ်ဒိတ်လုပ်ပြီး မှတ်ဉာဏ် |
-| `W_xh`, `W_hh` | သင်ယူနိုင်သော matrix များ |
+| `embedding_at_timestep` | ဆင့် `t` ၏ character embedding (`embedding_weights[id]`) |
+| `hidden_state` (အရင်) | အရင်ဆင့်မှ မှတ်ဉာဏ် |
+| `hidden_state` (လက်ရှိ) | အပ်ဒိတ်လုပ်ပြီး မှတ်ဉာဏ် |
+| `input_to_hidden_weights`, `hidden_to_hidden_weights` | သင်ယူနိုင်သော matrix များ |
+| `hidden_bias` | tanh အတွင်း bias |
 
 ![Hidden state unroll](assets/01-hidden-state.png)
 
 ```text
-h_0 = 0
+hidden_0 = 0
   │
   ▼
-id_0 → E → emb_0 → RNN cell → h_1
+id_0 → embedding_weights → emb_0 → RNN cell → hidden_1
   │
   ▼
-id_1 → E → emb_1 → RNN cell → h_2
+id_1 → embedding_weights → emb_1 → RNN cell → hidden_2
   │
   ▼
  ...
   │
   ▼
-id_19 → E → emb_19 → RNN cell → h_20  ← logits အတွက် သုံး
+id_19 → embedding_weights → emb_19 → RNN cell → hidden_20  ← logits အတွက် သုံး
 ```
 
 အဆင့်တိုင်းတွင် **တူညီသော weight** များကို ပြန်သုံးသည် (ဒါက recurrence)။
@@ -125,15 +126,19 @@ id_19 → E → emb_19 → RNN cell → h_20  ← logits အတွက် သု�
 `src/model.py` ထဲ `CharRNN`:
 
 ```text
-ids  [B, 20]
+character_ids  [batch, 20]
  │
- ▼  Embedding table E[V, E]
-emb  [B, 20, 32]
+ ▼  embedding_weights[character_ids]     shape [V, embed_size]
+embeddings  [batch, 20, 32]
  │
- ▼  for t in 0..19:
- │     h = tanh(emb_t @ W_xh + h @ W_hh + b_h)
+ ▼  for timestep in 0..19:
+ │     hidden = tanh(
+ │         emb_t @ input_to_hidden_weights
+ │       + hidden @ hidden_to_hidden_weights
+ │       + hidden_bias
+ │     )
  │
- ▼  logits = h @ W_hy + b_y     [B, V]
+ ▼  logits = hidden @ hidden_to_output_weights + output_bias     [batch, V]
 ```
 
 ![Architecture](assets/02-architecture.png)
@@ -144,12 +149,12 @@ emb  [B, 20, 32]
 
 | အပိုင်း | ပုံသဏ္ဍာန် |
 |---------|------------|
-| `E` | `[V, 32]` |
-| `W_xh` | `[32, 64]` |
-| `W_hh` | `[64, 64]` |
-| `b_h` | `[64]` |
-| `W_hy` | `[64, V]` |
-| `b_y` | `[V]` |
+| `embedding_weights` | `[V, 32]` |
+| `input_to_hidden_weights` | `[32, 64]` |
+| `hidden_to_hidden_weights` | `[64, 64]` |
+| `hidden_bias` | `[64]` |
+| `hidden_to_output_weights` | `[64, V]` |
+| `output_bias` | `[V]` |
 
 ### ဘာကြောင့် နောက်ဆုံး timestep သာ loss လဲ?
 
@@ -168,21 +173,21 @@ loss  = -mean(log probs[row, target])
 acc   = mean(argmax(probs) == target)
 ```
 
-Backprop အတွက် `d_logits`: `probs - one_hot(target)` (batch ပျမ်းမျှ)။
+Backprop အတွက် `logit_gradients`: `probs - one_hot(target)` (batch ပျမ်းမျှ)။
 
 ---
 
 ## ၆။ လက်ရေး BPTT (အရေးကြီးသော အပိုင်း)
 
 PyTorch ဆိုရင် `loss.backward()`။  
-ဤတွင် `model.backward(cache, d_logits)` က လက်ဖြင့် လုပ်သည်:
+ဤတွင် `model.backward(cache, logit_gradients)` က လက်ဖြင့် လုပ်သည်:
 
-1. `d_logits` မှ `W_hy`, `b_y` gradient
-2. နောက်ဆုံး hidden သို့ `d_h`
-3. `t = T-1 … 0` အတွက်:
-   - `tanh` ဖြတ်: `d_pre = d_h * (1 - h²)`
-   - `W_xh`, `W_hh`, `b_h`, embedding တန်းများသို့
-   - `d_h ←` အရင်ဆင့်
+1. `logit_gradients` မှ `hidden_to_output_weights`, `output_bias` gradient
+2. နောက်ဆုံး hidden သို့ `hidden_state_gradients`
+3. `timestep = T-1 … 0` အတွက်:
+   - `tanh` ဖြတ်: `pre_activation_gradients = hidden_state_gradients * (1 - hidden²)`
+   - `input_to_hidden_weights`, `hidden_to_hidden_weights`, `hidden_bias`, embedding တန်းများသို့
+   - `hidden_state_gradients ←` အရင်ဆင့်
 4. NumPy Adam (`src/optim.py`) က parameter ခြောက်ခု အပ်ဒိတ်
 
 အချိန်အလိုက် ပြန်လည်ပျံ့နှံ့ခြင်းသည် BPTT ဖြစ်သည်။
@@ -197,8 +202,8 @@ PyTorch ဆိုရင် `loss.backward()`။
 for each epoch:
   for each batch (x, y):
     logits, cache = model.forward(x)
-    loss, acc, d_logits = model.loss_and_acc(logits, y)
-    grads = model.backward(cache, d_logits)
+    loss, acc, logit_gradients = model.loss_and_acc(logits, y)
+    grads = model.backward(cache, logit_gradients)
     optimizer.step(model, grads)   # NumPy Adam
 ```
 
@@ -241,11 +246,11 @@ make predict STEPS=200 SEED="To be or not to be"
 |---------|-------------|
 | **Character / token** | စာသားမှ Unicode စာလုံး တစ်လုံး |
 | **Vocab** | ထူးခြားစာလုံး ↔ ကိန်းပြည့် id |
-| **Embedding** | ဇယား `E` ၏ တန်း |
-| **Hidden state `h`** | RNN မှတ်ဉာဏ် vector (အရွယ် ၆၄) |
+| **Embedding** | ဇယား `embedding_weights` ၏ တန်း |
+| **Hidden state** | `hidden_state` — RNN မှတ်ဉာဏ် vector (အရွယ် ၆၄) |
 | **BPTT** | window အဆင့် ၂၀ ဖြတ် reverse |
 | **Autoregressive** | ခန့်မှန်းစာလုံးကို ပြန်ထည့်ခြင်း |
-| **Parameter** | `E`, `W_xh`, `W_hh`, `b_h`, `W_hy`, `b_y` |
+| **Parameter** | `embedding_weights`, `input_to_hidden_weights`, `hidden_to_hidden_weights`, `hidden_bias`, `hidden_to_output_weights`, `output_bias` |
 | **Checkpoint** | `output/model.npz` |
 
 ---
@@ -254,9 +259,9 @@ make predict STEPS=200 SEED="To be or not to be"
 
 | အပိုင်း | ဤနေရာ (NumPy) | ပုံမှန် PyTorch |
 |---------|----------------|----------------|
-| Embed | `E[ids]` | `nn.Embedding` |
+| Embed | `embedding_weights[character_ids]` | `nn.Embedding` |
 | RNN step | လက်ရေး `tanh(...)` | `nn.RNN` |
-| Gradient | `backward` BPTT | `loss.backward()` |
+| Gradient | `backward` → `ParameterGradients` | `loss.backward()` |
 | Update | `src/optim.py` Adam | `torch.optim.Adam` |
 | Save | `np.savez` → `.npz` | `torch.save` → `.pt` |
 

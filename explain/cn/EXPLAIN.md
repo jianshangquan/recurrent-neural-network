@@ -17,9 +17,9 @@
 | **文本** | `dataset/text/sample.txt` 当作字符流 |
 | **词表** | 唯一字符 → 整数 id |
 | **窗口** | 最近 `SEQ_LEN=20` 个字符 id |
-| **嵌入** | 查表 `E[id]` → 向量 |
-| **RNN** | 每步用 `tanh` 更新隐藏状态 `h` |
-| **输出头** | 最终 `h` → 词表上的 logits |
+| **嵌入** | 查表 `embedding_weights[id]` → 向量 |
+| **RNN** | 每步用 `tanh` 更新 `hidden_state` |
+| **输出头** | 最终 `hidden_state` → 词表上的 logits |
 | **训练** | Softmax 交叉熵 + **手写 BPTT** + NumPy Adam |
 | **预测** | 贪心取下一字符，再塞回窗口 |
 
@@ -30,7 +30,7 @@ dataset/text/sample.txt
   x: [B, 20] ids    y: [B] next-id
         │
         ▼  CharRNN  (src/model.py)  — 仅 NumPy
-  E[ids] → h_t = tanh(...) → logits = h W_hy + b
+  embedding_weights[character_ids] → hidden_t = tanh(...) → logits = hidden @ hidden_to_output_weights + output_bias
         │
         ▼  训练  (src/train.py)
   CE + BPTT + Adam → output/model.npz
@@ -86,32 +86,33 @@ ids:  c0  c1  c2  ...  c19  c20  c21  ...
 每个时间步 `t`：
 
 ```text
-h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
+hidden_t = tanh( embedding_at_t @ input_to_hidden_weights + hidden_{t-1} @ hidden_to_hidden_weights + hidden_bias )
 ```
 
 | 符号 | 含义 |
 |------|------|
-| `emb_t` | 第 `t` 步字符的嵌入（`E[id]`） |
-| `h_{t-1}` | 上一步的记忆 |
-| `h_t` | 更新后的记忆 |
-| `W_xh`, `W_hh` | 可学习矩阵 |
+| `embedding_at_timestep` | 第 `t` 步字符的嵌入（`embedding_weights[id]`） |
+| `hidden_state`（上一步） | 上一步的记忆 |
+| `hidden_state`（当前） | 更新后的记忆 |
+| `input_to_hidden_weights`, `hidden_to_hidden_weights` | 可学习矩阵 |
+| `hidden_bias` | tanh 内部的偏置 |
 
 ![隐藏状态展开](assets/01-hidden-state.png)
 
 ```text
-h_0 = 0
+hidden_0 = 0
   │
   ▼
-id_0 → E → emb_0 → RNN cell → h_1
+id_0 → embedding_weights → emb_0 → RNN cell → hidden_1
   │
   ▼
-id_1 → E → emb_1 → RNN cell → h_2
+id_1 → embedding_weights → emb_1 → RNN cell → hidden_2
   │
   ▼
  ...
   │
   ▼
-id_19 → E → emb_19 → RNN cell → h_20  ← 用来算 logits
+id_19 → embedding_weights → emb_19 → RNN cell → hidden_20  ← 用来算 logits
 ```
 
 每一步**复用同一组权重**（这就是循环）。
@@ -123,15 +124,19 @@ id_19 → E → emb_19 → RNN cell → h_20  ← 用来算 logits
 `src/model.py` 中的 `CharRNN`：
 
 ```text
-ids  [B, 20]
+character_ids  [batch, 20]
  │
- ▼  嵌入表 E[V, E]
-emb  [B, 20, 32]
+ ▼  embedding_weights[character_ids]     shape [V, embed_size]
+embeddings  [batch, 20, 32]
  │
- ▼  for t in 0..19:
- │     h = tanh(emb_t @ W_xh + h @ W_hh + b_h)
+ ▼  for timestep in 0..19:
+ │     hidden = tanh(
+ │         emb_t @ input_to_hidden_weights
+ │       + hidden @ hidden_to_hidden_weights
+ │       + hidden_bias
+ │     )
  │
- ▼  logits = h @ W_hy + b_y     [B, V]
+ ▼  logits = hidden @ hidden_to_output_weights + output_bias     [batch, V]
 ```
 
 ![结构](assets/02-architecture.png)
@@ -142,12 +147,12 @@ emb  [B, 20, 32]
 
 | 模块 | 形状 |
 |------|------|
-| `E` | `[V, 32]` |
-| `W_xh` | `[32, 64]` |
-| `W_hh` | `[64, 64]` |
-| `b_h` | `[64]` |
-| `W_hy` | `[64, V]` |
-| `b_y` | `[V]` |
+| `embedding_weights` | `[V, 32]` |
+| `input_to_hidden_weights` | `[32, 64]` |
+| `hidden_to_hidden_weights` | `[64, 64]` |
+| `hidden_bias` | `[64]` |
+| `hidden_to_output_weights` | `[64, V]` |
+| `output_bias` | `[V]` |
 
 ### 为什么损失只看最后时间步？
 
@@ -165,20 +170,20 @@ loss  = -mean(log probs[row, target])
 acc   = mean(argmax(probs) == target)
 ```
 
-反传用的 `d_logits`：`probs - one_hot(target)`（按 batch 平均）。
+反传用的 `logit_gradients`：`probs - one_hot(target)`（按 batch 平均）。
 
 ---
 
 ## 6. 手写 BPTT（关键部分）
 
-若用 PyTorch 会写 `loss.backward()`。这里由 `model.backward(cache, d_logits)` 手算：
+若用 PyTorch 会写 `loss.backward()`。这里由 `model.backward(cache, logit_gradients)` 手算：
 
-1. 由 `d_logits` 得到 `W_hy`、`b_y` 的梯度
-2. `d_h` 进入最后隐藏状态
-3. 对 `t = T-1 … 0`：
-   - 过 `tanh`：`d_pre = d_h * (1 - h²)`
-   - 进入 `W_xh`、`W_hh`、`b_h`、嵌入行
-   - `d_h ←` 上一步
+1. 由 `logit_gradients` 得到 `hidden_to_output_weights`、`output_bias` 的梯度
+2. `hidden_state_gradients` 进入最后隐藏状态
+3. 对 `timestep = T-1 … 0`：
+   - 过 `tanh`：`pre_activation_gradients = hidden_state_gradients * (1 - hidden²)`
+   - 进入 `input_to_hidden_weights`、`hidden_to_hidden_weights`、`hidden_bias`、嵌入行
+   - `hidden_state_gradients ←` 上一步
 4. NumPy Adam（`src/optim.py`）更新六组参数
 
 这个**沿时间回传**的循环就是 BPTT（Backpropagation Through Time）。
@@ -193,8 +198,8 @@ acc   = mean(argmax(probs) == target)
 for each epoch:
   for each batch (x, y):
     logits, cache = model.forward(x)
-    loss, acc, d_logits = model.loss_and_acc(logits, y)
-    grads = model.backward(cache, d_logits)
+    loss, acc, logit_gradients = model.loss_and_acc(logits, y)
+    grads = model.backward(cache, logit_gradients)
     optimizer.step(model, grads)   # NumPy Adam
 ```
 
@@ -237,11 +242,11 @@ make predict STEPS=200 SEED="To be or not to be"
 |------|------------|
 | **字符 / token** | 文本里的一个 Unicode 字符 |
 | **词表（Vocab）** | 唯一字符 ↔ 整数 id |
-| **嵌入（Embedding）** | 表 `E` 的一行 |
-| **隐藏状态 `h`** | RNN 记忆向量（长度 64） |
+| **嵌入（Embedding）** | 表 `embedding_weights` 的一行 |
+| **隐藏状态** | `hidden_state` — RNN 记忆向量（长度 64） |
 | **BPTT** | 穿过 20 步窗口的反向传播 |
 | **自回归** | 把预测字符再喂回去 |
-| **参数** | `E`, `W_xh`, `W_hh`, `b_h`, `W_hy`, `b_y` |
+| **参数** | `embedding_weights`, `input_to_hidden_weights`, `hidden_to_hidden_weights`, `hidden_bias`, `hidden_to_output_weights`, `output_bias` |
 | **检查点** | `output/model.npz` |
 
 ---
@@ -250,9 +255,9 @@ make predict STEPS=200 SEED="To be or not to be"
 
 | 部分 | 这里（NumPy） | 常见 PyTorch |
 |------|---------------|--------------|
-| 嵌入 | `E[ids]` | `nn.Embedding` |
+| 嵌入 | `embedding_weights[character_ids]` | `nn.Embedding` |
 | RNN 一步 | 手写 `tanh(...)` | `nn.RNN` |
-| 梯度 | `backward` BPTT | `loss.backward()` |
+| 梯度 | `backward` → `ParameterGradients` | `loss.backward()` |
 | 更新 | `src/optim.py` Adam | `torch.optim.Adam` |
 | 保存 | `np.savez` → `.npz` | `torch.save` → `.pt` |
 

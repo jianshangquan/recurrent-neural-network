@@ -13,16 +13,16 @@ def _load_model() -> tuple[CharRNN, CharVocab, int]:
     if not CKPT_PATH.exists():
         raise SystemExit(f"no checkpoint at {CKPT_PATH}; run: make train")
 
-    data = np.load(CKPT_PATH, allow_pickle=True)
-    vocab_size = int(data["vocab_size"])
-    embed_size = int(data["embed_size"])
-    hidden_size = int(data["hidden_size"])
-    seq_len = int(data["seq_len"])
-    chars = data["chars"]
+    checkpoint = np.load(CKPT_PATH, allow_pickle=True)
+    vocab_size = int(checkpoint["vocab_size"])
+    embed_size = int(checkpoint["embed_size"])
+    hidden_size = int(checkpoint["hidden_size"])
+    seq_len = int(checkpoint["seq_len"])
+    characters = checkpoint["chars"]
 
-    stoi = {str(ch): i for i, ch in enumerate(chars.tolist())}
-    itos = {i: str(ch) for i, ch in enumerate(chars.tolist())}
-    vocab = CharVocab(stoi=stoi, itos=itos)
+    string_to_id = {str(character): index for index, character in enumerate(characters.tolist())}
+    id_to_string = {index: str(character) for index, character in enumerate(characters.tolist())}
+    vocab = CharVocab(stoi=string_to_id, itos=id_to_string)
 
     model = CharRNN(
         vocab_size=vocab_size,
@@ -31,12 +31,12 @@ def _load_model() -> tuple[CharRNN, CharVocab, int]:
     )
     model.load_state_dict(
         {
-            "E": data["E"],
-            "W_xh": data["W_xh"],
-            "W_hh": data["W_hh"],
-            "b_h": data["b_h"],
-            "W_hy": data["W_hy"],
-            "b_y": data["b_y"],
+            "embedding_weights": checkpoint["embedding_weights"],
+            "input_to_hidden_weights": checkpoint["input_to_hidden_weights"],
+            "hidden_to_hidden_weights": checkpoint["hidden_to_hidden_weights"],
+            "hidden_bias": checkpoint["hidden_bias"],
+            "hidden_to_output_weights": checkpoint["hidden_to_output_weights"],
+            "output_bias": checkpoint["output_bias"],
         }
     )
     return model, vocab, seq_len
@@ -59,15 +59,20 @@ def predict(steps: int = PREDICT_STEPS, seed: str | None = None) -> None:
     generated_ids: list[int] = []
 
     for _ in range(steps):
-        next_id = model.predict_id(window)
-        generated_ids.append(next_id)
-        window = np.concatenate([window[1:], np.array([next_id], dtype=np.int64)])
+        next_character_id = model.predict_id(window)
+        generated_ids.append(next_character_id)
+        window = np.concatenate(
+            [window[1:], np.array([next_character_id], dtype=np.int64)]
+        )
 
     generated = vocab.decode(generated_ids)
-    out_path = OUTPUT_DIR / "forecast.txt"
+    output_path = OUTPUT_DIR / "forecast.txt"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(f"SEED:\n{seed}\n\nGENERATED:\n{generated}\n", encoding="utf-8")
+    output_path.write_text(
+        f"SEED:\n{seed}\n\nGENERATED:\n{generated}\n",
+        encoding="utf-8",
+    )
 
     print(f"seed ({seq_len} chars): {seed!r}")
     print(f"generated ({steps} chars): {generated!r}")
-    print(f"saved: {out_path}")
+    print(f"saved: {output_path}")

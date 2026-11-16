@@ -17,9 +17,9 @@ It is a **tiny sequence model from scratch**. No PyTorch. It is **not** an LSTM,
 | **Text** | `dataset/text/sample.txt` as a character stream |
 | **Vocab** | Unique characters → integer ids |
 | **Window** | Last `SEQ_LEN=20` character ids |
-| **Embed** | Lookup table `E[id]` → vector |
-| **RNN** | Updates hidden state `h` each step (`tanh`) |
-| **Head** | Final `h` → logits over vocab |
+| **Embed** | Lookup table `embedding_weights[id]` → vector |
+| **RNN** | Updates `hidden_state` each step (`tanh`) |
+| **Head** | Final `hidden_state` → logits over vocab |
 | **Train** | Softmax cross-entropy + **manual BPTT** + NumPy Adam |
 | **Predict** | Greedy next char, feed back into the window |
 
@@ -30,7 +30,7 @@ dataset/text/sample.txt
   x: [B, 20] ids    y: [B] next-id
         │
         ▼  CharRNN  (src/model.py)  — NumPy only
-  E[ids] → h_t = tanh(...) → logits = h W_hy + b
+  embedding_weights[character_ids] → hidden_t = tanh(...) → logits = hidden @ hidden_to_output_weights + output_bias
         │
         ▼  train  (src/train.py)
   CE + BPTT + Adam → output/model.npz
@@ -86,32 +86,33 @@ ids:  c0  c1  c2  ...  c19  c20  c21  ...
 At each time step `t`:
 
 ```text
-h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
+hidden_t = tanh( embedding_at_t @ input_to_hidden_weights + hidden_{t-1} @ hidden_to_hidden_weights + hidden_bias )
 ```
 
 | Symbol | Meaning |
 |--------|---------|
-| `emb_t` | embedding of character at step `t` (`E[id]`) |
-| `h_{t-1}` | memory from the previous step |
-| `h_t` | updated memory |
-| `W_xh`, `W_hh` | learnable matrices |
+| `embedding_at_timestep` | embedding of character at step `t` (`embedding_weights[id]`) |
+| `hidden_state` (previous) | memory from the previous step |
+| `hidden_state` (current) | updated memory |
+| `input_to_hidden_weights`, `hidden_to_hidden_weights` | learnable matrices |
+| `hidden_bias` | bias added inside the tanh |
 
 ![Hidden state unroll](assets/01-hidden-state.png)
 
 ```text
-h_0 = 0
+hidden_0 = 0
   │
   ▼
-id_0 → E → emb_0 → RNN cell → h_1
+id_0 → embedding_weights → emb_0 → RNN cell → hidden_1
   │
   ▼
-id_1 → E → emb_1 → RNN cell → h_2
+id_1 → embedding_weights → emb_1 → RNN cell → hidden_2
   │
   ▼
  ...
   │
   ▼
-id_19 → E → emb_19 → RNN cell → h_20  ← used for logits
+id_19 → embedding_weights → emb_19 → RNN cell → hidden_20  ← used for logits
 ```
 
 Same weights are **reused** at every step (that is the recurrence).
@@ -123,15 +124,19 @@ Same weights are **reused** at every step (that is the recurrence).
 `CharRNN` in `src/model.py`:
 
 ```text
-ids  [B, 20]
+character_ids  [batch, 20]
  │
- ▼  Embedding table E[V, E]
-emb  [B, 20, 32]
+ ▼  embedding_weights[character_ids]     shape [V, embed_size]
+embeddings  [batch, 20, 32]
  │
- ▼  for t in 0..19:
- │     h = tanh(emb_t @ W_xh + h @ W_hh + b_h)
+ ▼  for timestep in 0..19:
+ │     hidden = tanh(
+ │         emb_t @ input_to_hidden_weights
+ │       + hidden @ hidden_to_hidden_weights
+ │       + hidden_bias
+ │     )
  │
- ▼  logits = h @ W_hy + b_y     [B, V]
+ ▼  logits = hidden @ hidden_to_output_weights + output_bias     [batch, V]
 ```
 
 ![Architecture](assets/02-architecture.png)
@@ -142,12 +147,12 @@ Defaults (`src/config.py`): `SEQ_LEN=20`, `EMBED_SIZE=32`, `HIDDEN_SIZE=64`.
 
 | Block | Shape |
 |-------|-------|
-| `E` | `[V, 32]` |
-| `W_xh` | `[32, 64]` |
-| `W_hh` | `[64, 64]` |
-| `b_h` | `[64]` |
-| `W_hy` | `[64, V]` |
-| `b_y` | `[V]` |
+| `embedding_weights` | `[V, 32]` |
+| `input_to_hidden_weights` | `[32, 64]` |
+| `hidden_to_hidden_weights` | `[64, 64]` |
+| `hidden_bias` | `[64]` |
+| `hidden_to_output_weights` | `[64, V]` |
+| `output_bias` | `[V]` |
 
 ### Why only the last timestep for the loss?
 
@@ -165,20 +170,20 @@ loss  = -mean(log probs[row, target])
 acc   = mean(argmax(probs) == target)
 ```
 
-`d_logits` for backprop: `probs - one_hot(target)` (averaged over batch).
+`logit_gradients` for backprop: `probs - one_hot(target)` (averaged over batch).
 
 ---
 
 ## 6. Manual BPTT (the important part)
 
-PyTorch would do `loss.backward()`. Here `model.backward(cache, d_logits)` does it by hand:
+PyTorch would do `loss.backward()`. Here `model.backward(cache, logit_gradients)` does it by hand:
 
-1. Gradients into `W_hy`, `b_y` from `d_logits`
-2. `d_h` into the final hidden state
-3. For `t = T-1 … 0`:
-   - through `tanh`: `d_pre = d_h * (1 - h²)`
-   - into `W_xh`, `W_hh`, `b_h`, embedding rows
-   - `d_h ←` previous step
+1. Gradients into `hidden_to_output_weights`, `output_bias` from `logit_gradients`
+2. `hidden_state_gradients` into the final hidden state
+3. For `timestep = T-1 … 0`:
+   - through `tanh`: `pre_activation_gradients = hidden_state_gradients * (1 - hidden²)`
+   - into `input_to_hidden_weights`, `hidden_to_hidden_weights`, `hidden_bias`, embedding rows
+   - `hidden_state_gradients ←` previous step
 4. NumPy Adam (`src/optim.py`) updates all six parameter arrays
 
 That loop **through time** is Backpropagation Through Time (BPTT).
@@ -193,8 +198,8 @@ That loop **through time** is Backpropagation Through Time (BPTT).
 for each epoch:
   for each batch (x, y):
     logits, cache = model.forward(x)
-    loss, acc, d_logits = model.loss_and_acc(logits, y)
-    grads = model.backward(cache, d_logits)
+    loss, acc, logit_gradients = model.loss_and_acc(logits, y)
+    grads = model.backward(cache, logit_gradients)
     optimizer.step(model, grads)   # NumPy Adam
 ```
 
@@ -237,11 +242,11 @@ Errors can compound over long rollouts — expected for a tiny vanilla RNN.
 |------|----------------|
 | **Character / token** | One Unicode char from the text file |
 | **Vocab** | Unique chars ↔ integer ids |
-| **Embedding** | Row of table `E` |
-| **Hidden state `h`** | RNN memory vector (size 64) |
+| **Embedding** | Row of table `embedding_weights` |
+| **Hidden state** | `hidden_state` — RNN memory vector (size 64) |
 | **BPTT** | Backprop through the 20-step window |
 | **Autoregressive** | Feed predicted char back in |
-| **Parameter** | `E`, `W_xh`, `W_hh`, `b_h`, `W_hy`, `b_y` |
+| **Parameter** | `embedding_weights`, `input_to_hidden_weights`, `hidden_to_hidden_weights`, `hidden_bias`, `hidden_to_output_weights`, `output_bias` |
 | **Checkpoint** | `output/model.npz` |
 
 ---
@@ -250,9 +255,9 @@ Errors can compound over long rollouts — expected for a tiny vanilla RNN.
 
 | Piece | Here (NumPy) | Typical PyTorch |
 |-------|--------------|-----------------|
-| Embed | `E[ids]` | `nn.Embedding` |
+| Embed | `embedding_weights[character_ids]` | `nn.Embedding` |
 | RNN step | hand-written `tanh(...)` | `nn.RNN` |
-| Gradients | `backward` BPTT | `loss.backward()` |
+| Gradients | `backward` → `ParameterGradients` | `loss.backward()` |
 | Update | `src/optim.py` Adam | `torch.optim.Adam` |
 | Save | `np.savez` → `.npz` | `torch.save` → `.pt` |
 

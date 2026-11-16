@@ -2,15 +2,19 @@
 
 Forward (one window → next-char logits):
 
-    ids  [B, T]
+    character_ids  [batch, seq_len]
       │
-      ▼  Embedding  E[ids]
-    emb  [B, T, E]
+      ▼  Embedding  embedding_weights[character_ids]
+    embeddings  [batch, seq_len, embed_size]
       │
-      ▼  for t = 0 .. T-1:
-      │      h_t = tanh( emb_t @ W_xh + h_{t-1} @ W_hh + b_h )
+      ▼  for timestep = 0 .. seq_len-1:
+      │      hidden_t = tanh(
+      │          emb_t @ input_to_hidden_weights
+      │        + hidden_{t-1} @ hidden_to_hidden_weights
+      │        + hidden_bias
+      │      )
       │
-      ▼  logits = h_T @ W_hy + b_y     [B, V]
+      ▼  logits = hidden_T @ hidden_to_output_weights + output_bias
 
 Training uses last-timestep cross-entropy + BPTT through the window.
 """
@@ -24,15 +28,15 @@ import numpy as np
 
 
 @dataclass
-class Grads:
-    """Parameter gradients matching ``CharRNN`` fields."""
+class ParameterGradients:
+    """Gradients for every trainable array in ``CharRNN``."""
 
-    E: np.ndarray
-    W_xh: np.ndarray
-    W_hh: np.ndarray
-    b_h: np.ndarray
-    W_hy: np.ndarray
-    b_y: np.ndarray
+    embedding_weights: np.ndarray
+    input_to_hidden_weights: np.ndarray
+    hidden_to_hidden_weights: np.ndarray
+    hidden_bias: np.ndarray
+    hidden_to_output_weights: np.ndarray
+    output_bias: np.ndarray
 
 
 class CharRNN:
@@ -41,12 +45,12 @@ class CharRNN:
     vocab_size: int
     embed_size: int
     hidden_size: int
-    E: np.ndarray
-    W_xh: np.ndarray
-    W_hh: np.ndarray
-    b_h: np.ndarray
-    W_hy: np.ndarray
-    b_y: np.ndarray
+    embedding_weights: np.ndarray
+    input_to_hidden_weights: np.ndarray
+    hidden_to_hidden_weights: np.ndarray
+    hidden_bias: np.ndarray
+    hidden_to_output_weights: np.ndarray
+    output_bias: np.ndarray
 
     def __init__(
         self,
@@ -65,62 +69,72 @@ class CharRNN:
             scale = np.sqrt(2.0 / (fan_in + fan_out))
             return rng.normal(0.0, scale, size=(fan_in, fan_out)).astype(np.float64)
 
-        self.E = rng.normal(0.0, 0.01, size=(vocab_size, embed_size)).astype(np.float64)
-        self.W_xh = xavier(embed_size, hidden_size)
-        self.W_hh = xavier(hidden_size, hidden_size)
-        self.b_h = np.zeros(hidden_size, dtype=np.float64)
-        self.W_hy = xavier(hidden_size, vocab_size)
-        self.b_y = np.zeros(vocab_size, dtype=np.float64)
+        self.embedding_weights = rng.normal(
+            0.0, 0.01, size=(vocab_size, embed_size)
+        ).astype(np.float64)
+        self.input_to_hidden_weights = xavier(embed_size, hidden_size)
+        self.hidden_to_hidden_weights = xavier(hidden_size, hidden_size)
+        self.hidden_bias = np.zeros(hidden_size, dtype=np.float64)
+        self.hidden_to_output_weights = xavier(hidden_size, vocab_size)
+        self.output_bias = np.zeros(vocab_size, dtype=np.float64)
 
     @property
     def num_parameters(self) -> int:
         return int(
-            self.E.size
-            + self.W_xh.size
-            + self.W_hh.size
-            + self.b_h.size
-            + self.W_hy.size
-            + self.b_y.size
+            self.embedding_weights.size
+            + self.input_to_hidden_weights.size
+            + self.hidden_to_hidden_weights.size
+            + self.hidden_bias.size
+            + self.hidden_to_output_weights.size
+            + self.output_bias.size
         )
 
     def forward(
         self,
-        ids: np.ndarray,
-        h0: np.ndarray | None = None,
+        character_ids: np.ndarray,
+        initial_hidden_state: np.ndarray | None = None,
     ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Return ``(logits [B,V], cache)`` for last-timestep prediction.
+        """Return ``(logits [batch, vocab], cache)`` for last-timestep prediction.
 
         Args:
-            ids: character ids ``(batch, seq_len)`` int
-            h0: optional initial hidden ``(batch, hidden)``
+            character_ids: character ids ``(batch, seq_len)`` int
+            initial_hidden_state: optional ``(batch, hidden_size)``
         """
-        if ids.ndim != 2:
-            raise ValueError(f"expected ids shape (B, T), got {ids.shape}")
-        batch, seq_len = ids.shape
-        if h0 is None:
-            h = np.zeros((batch, self.hidden_size), dtype=np.float64)
+        if character_ids.ndim != 2:
+            raise ValueError(
+                f"expected character_ids shape (batch, seq_len), got {character_ids.shape}"
+            )
+        batch_size, seq_len = character_ids.shape
+        if initial_hidden_state is None:
+            hidden_state = np.zeros((batch_size, self.hidden_size), dtype=np.float64)
         else:
-            h = h0.astype(np.float64)
+            hidden_state = initial_hidden_state.astype(np.float64)
 
-        emb_seq: list[np.ndarray] = []
-        pre_seq: list[np.ndarray] = []
-        h_seq: list[np.ndarray] = [h]
+        embedding_sequence: list[np.ndarray] = []
+        pre_activation_sequence: list[np.ndarray] = []
+        hidden_state_sequence: list[np.ndarray] = [hidden_state]
 
-        t: int
-        for t in range(seq_len):
-            emb_t = self.E[ids[:, t]]  # (B, E)
-            pre_t = emb_t @ self.W_xh + h @ self.W_hh + self.b_h
-            h = np.tanh(pre_t)
-            emb_seq.append(emb_t)
-            pre_seq.append(pre_t)
-            h_seq.append(h)
+        timestep: int
+        for timestep in range(seq_len):
+            embedding_at_timestep = self.embedding_weights[
+                character_ids[:, timestep]
+            ]  # (batch, embed_size)
+            pre_activation = (
+                embedding_at_timestep @ self.input_to_hidden_weights
+                + hidden_state @ self.hidden_to_hidden_weights
+                + self.hidden_bias
+            )
+            hidden_state = np.tanh(pre_activation)
+            embedding_sequence.append(embedding_at_timestep)
+            pre_activation_sequence.append(pre_activation)
+            hidden_state_sequence.append(hidden_state)
 
-        logits = h @ self.W_hy + self.b_y
+        logits = hidden_state @ self.hidden_to_output_weights + self.output_bias
         cache: dict[str, Any] = {
-            "ids": ids,
-            "emb_seq": emb_seq,
-            "pre_seq": pre_seq,
-            "h_seq": h_seq,
+            "character_ids": character_ids,
+            "embedding_sequence": embedding_sequence,
+            "pre_activation_sequence": pre_activation_sequence,
+            "hidden_state_sequence": hidden_state_sequence,
             "logits": logits,
         }
         return logits, cache
@@ -130,97 +144,131 @@ class CharRNN:
         logits: np.ndarray,
         targets: np.ndarray,
     ) -> tuple[float, float, np.ndarray]:
-        """Softmax cross-entropy + accuracy; also returns ``d_logits``."""
+        """Softmax cross-entropy + accuracy; also returns ``logit_gradients``."""
         # Stable softmax
-        shifted = logits - logits.max(axis=1, keepdims=True)
-        exp = np.exp(shifted)
-        probs = exp / exp.sum(axis=1, keepdims=True)
+        shifted_logits = logits - logits.max(axis=1, keepdims=True)
+        exponentials = np.exp(shifted_logits)
+        probabilities = exponentials / exponentials.sum(axis=1, keepdims=True)
 
-        batch = targets.shape[0]
-        row = np.arange(batch)
-        loss = float(-np.log(probs[row, targets] + 1e-12).mean())
-        acc = float((probs.argmax(axis=1) == targets).mean())
+        batch_size = targets.shape[0]
+        row_indices = np.arange(batch_size)
+        loss = float(-np.log(probabilities[row_indices, targets] + 1e-12).mean())
+        accuracy = float((probabilities.argmax(axis=1) == targets).mean())
 
-        d_logits = probs.copy()
-        d_logits[row, targets] -= 1.0
-        d_logits /= batch
-        return loss, acc, d_logits
+        logit_gradients = probabilities.copy()
+        logit_gradients[row_indices, targets] -= 1.0
+        logit_gradients /= batch_size
+        return loss, accuracy, logit_gradients
 
-    def backward(self, cache: dict[str, Any], d_logits: np.ndarray) -> Grads:
-        """BPTT from last-timestep ``d_logits`` into all parameters."""
-        ids: np.ndarray = cache["ids"]
-        emb_seq: list[np.ndarray] = cache["emb_seq"]
-        pre_seq: list[np.ndarray] = cache["pre_seq"]
-        h_seq: list[np.ndarray] = cache["h_seq"]
-        batch, seq_len = ids.shape
+    def backward(
+        self,
+        cache: dict[str, Any],
+        logit_gradients: np.ndarray,
+    ) -> ParameterGradients:
+        """BPTT from last-timestep ``logit_gradients`` into all parameters."""
+        character_ids: np.ndarray = cache["character_ids"]
+        embedding_sequence: list[np.ndarray] = cache["embedding_sequence"]
+        hidden_state_sequence: list[np.ndarray] = cache["hidden_state_sequence"]
+        batch_size, seq_len = character_ids.shape
 
-        d_E = np.zeros_like(self.E)
-        d_W_xh = np.zeros_like(self.W_xh)
-        d_W_hh = np.zeros_like(self.W_hh)
-        d_b_h = np.zeros_like(self.b_h)
-        d_W_hy = h_seq[-1].T @ d_logits
-        d_b_y = d_logits.sum(axis=0)
+        embedding_gradients = np.zeros_like(self.embedding_weights)
+        input_to_hidden_gradients = np.zeros_like(self.input_to_hidden_weights)
+        hidden_to_hidden_gradients = np.zeros_like(self.hidden_to_hidden_weights)
+        hidden_bias_gradients = np.zeros_like(self.hidden_bias)
+        hidden_to_output_gradients = (
+            hidden_state_sequence[-1].T @ logit_gradients
+        )
+        output_bias_gradients = logit_gradients.sum(axis=0)
 
         # Gradient into final hidden state, then walk backward through time.
-        d_h = d_logits @ self.W_hy.T
+        hidden_state_gradients = logit_gradients @ self.hidden_to_output_weights.T
 
-        t: int
-        for t in reversed(range(seq_len)):
-            # h = tanh(pre)  →  d_pre = d_h * (1 - h^2)
-            h_t = h_seq[t + 1]
-            d_pre = d_h * (1.0 - h_t * h_t)
-            emb_t = emb_seq[t]
-            h_prev = h_seq[t]
+        timestep: int
+        for timestep in reversed(range(seq_len)):
+            # hidden = tanh(pre)  →  d_pre = d_hidden * (1 - hidden^2)
+            hidden_at_timestep = hidden_state_sequence[timestep + 1]
+            pre_activation_gradients = hidden_state_gradients * (
+                1.0 - hidden_at_timestep * hidden_at_timestep
+            )
+            embedding_at_timestep = embedding_sequence[timestep]
+            previous_hidden_state = hidden_state_sequence[timestep]
 
-            d_W_xh += emb_t.T @ d_pre
-            d_W_hh += h_prev.T @ d_pre
-            d_b_h += d_pre.sum(axis=0)
+            input_to_hidden_gradients += (
+                embedding_at_timestep.T @ pre_activation_gradients
+            )
+            hidden_to_hidden_gradients += (
+                previous_hidden_state.T @ pre_activation_gradients
+            )
+            hidden_bias_gradients += pre_activation_gradients.sum(axis=0)
 
-            d_emb = d_pre @ self.W_xh.T
-            # Scatter embedding grads into rows of E.
-            np.add.at(d_E, ids[:, t], d_emb)
+            embedding_row_gradients = (
+                pre_activation_gradients @ self.input_to_hidden_weights.T
+            )
+            # Scatter embedding grads into rows of the embedding table.
+            np.add.at(
+                embedding_gradients,
+                character_ids[:, timestep],
+                embedding_row_gradients,
+            )
 
-            d_h = d_pre @ self.W_hh.T  # into previous hidden
+            # Gradient flowing into the previous hidden state.
+            hidden_state_gradients = (
+                pre_activation_gradients @ self.hidden_to_hidden_weights.T
+            )
 
-        return Grads(
-            E=d_E,
-            W_xh=d_W_xh,
-            W_hh=d_W_hh,
-            b_h=d_b_h,
-            W_hy=d_W_hy,
-            b_y=d_b_y,
+        return ParameterGradients(
+            embedding_weights=embedding_gradients,
+            input_to_hidden_weights=input_to_hidden_gradients,
+            hidden_to_hidden_weights=hidden_to_hidden_gradients,
+            hidden_bias=hidden_bias_gradients,
+            hidden_to_output_weights=hidden_to_output_gradients,
+            output_bias=output_bias_gradients,
         )
 
-    def step(self, grads: Grads, lr: float) -> None:
+    def step(self, gradients: ParameterGradients, learning_rate: float) -> None:
         """SGD parameter update."""
-        self.E -= lr * grads.E
-        self.W_xh -= lr * grads.W_xh
-        self.W_hh -= lr * grads.W_hh
-        self.b_h -= lr * grads.b_h
-        self.W_hy -= lr * grads.W_hy
-        self.b_y -= lr * grads.b_y
+        self.embedding_weights -= learning_rate * gradients.embedding_weights
+        self.input_to_hidden_weights -= (
+            learning_rate * gradients.input_to_hidden_weights
+        )
+        self.hidden_to_hidden_weights -= (
+            learning_rate * gradients.hidden_to_hidden_weights
+        )
+        self.hidden_bias -= learning_rate * gradients.hidden_bias
+        self.hidden_to_output_weights -= (
+            learning_rate * gradients.hidden_to_output_weights
+        )
+        self.output_bias -= learning_rate * gradients.output_bias
 
-    def predict_id(self, ids: np.ndarray) -> int:
+    def predict_id(self, character_ids: np.ndarray) -> int:
         """Greedy next-char id for a single window ``(1, T)`` or ``(T,)``."""
-        if ids.ndim == 1:
-            ids = ids[None, :]
-        logits, _ = self.forward(ids)
+        if character_ids.ndim == 1:
+            character_ids = character_ids[None, :]
+        logits, _ = self.forward(character_ids)
         return int(logits[0].argmax())
 
     def state_dict(self) -> dict[str, np.ndarray]:
         return {
-            "E": self.E,
-            "W_xh": self.W_xh,
-            "W_hh": self.W_hh,
-            "b_h": self.b_h,
-            "W_hy": self.W_hy,
-            "b_y": self.b_y,
+            "embedding_weights": self.embedding_weights,
+            "input_to_hidden_weights": self.input_to_hidden_weights,
+            "hidden_to_hidden_weights": self.hidden_to_hidden_weights,
+            "hidden_bias": self.hidden_bias,
+            "hidden_to_output_weights": self.hidden_to_output_weights,
+            "output_bias": self.output_bias,
         }
 
     def load_state_dict(self, state: dict[str, np.ndarray]) -> None:
-        self.E = np.asarray(state["E"], dtype=np.float64)
-        self.W_xh = np.asarray(state["W_xh"], dtype=np.float64)
-        self.W_hh = np.asarray(state["W_hh"], dtype=np.float64)
-        self.b_h = np.asarray(state["b_h"], dtype=np.float64)
-        self.W_hy = np.asarray(state["W_hy"], dtype=np.float64)
-        self.b_y = np.asarray(state["b_y"], dtype=np.float64)
+        self.embedding_weights = np.asarray(
+            state["embedding_weights"], dtype=np.float64
+        )
+        self.input_to_hidden_weights = np.asarray(
+            state["input_to_hidden_weights"], dtype=np.float64
+        )
+        self.hidden_to_hidden_weights = np.asarray(
+            state["hidden_to_hidden_weights"], dtype=np.float64
+        )
+        self.hidden_bias = np.asarray(state["hidden_bias"], dtype=np.float64)
+        self.hidden_to_output_weights = np.asarray(
+            state["hidden_to_output_weights"], dtype=np.float64
+        )
+        self.output_bias = np.asarray(state["output_bias"], dtype=np.float64)
